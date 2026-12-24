@@ -1,0 +1,261 @@
+// How a course runs, whatever it teaches: lessons, tasks, saved progress, hints, volume, start-up.
+
+import { h, initTooltips, toast, clearToast } from './ui.js';
+import { PAGES } from './shell.js';
+import { addShortcut } from './shortcuts.js';
+import { toggleScreen, toggleLayout, toggleTheme } from './view.js';
+
+const $ = (sel) => document.querySelector(sel);
+
+// page: id in PAGES   store: where progress is kept   lessons: the course
+// state: what a task's done(s) can look at (seen and count are added here)
+// open(lesson) / close(lesson): set up and clear away the page's own workspace
+// transport: { playing(), toggle() }, what Space and the Play button do
+// frame(dt, lesson): draw   recipes: buttons for lessons that ask for them   onRecipe(recipe): load one
+export function createCourse({ page, store, lessons, engine, state, transport, open, close, frame, recipes = [], onRecipe, onTask }) {
+  const tooltips = initTooltips();
+  const nextPage = PAGES[PAGES.findIndex((p) => p.id === page) + 1];
+  let lesson = lessons[0];
+  let tasks = [];
+  let events = new Set();
+  let recipe = null;
+  let quiet = false; // changes made by the app, not the learner
+
+  const s = Object.assign(state, {
+    seen: (tag) => events.has(tag),
+    count: (prefix) => [...events].filter((e) => e.startsWith(prefix)).length,
+  });
+  const record = (tag) => !quiet && events.add(tag);
+  function quietly(fn) {
+    quiet = true;
+    fn();
+    quiet = false;
+  }
+
+  /* ---------- progress, remembered between visits ---------- */
+
+  const saved = (() => {
+    try {
+      const { lesson: at, finished } = JSON.parse(localStorage.getItem(store)) ?? {};
+      return { lesson: at, finished: Array.isArray(finished) ? finished : [] };
+    } catch {
+      return { finished: [] };
+    }
+  })();
+  const finished = new Set(saved.finished);
+  const save = () => {
+    try {
+      localStorage.setItem(store, JSON.stringify({ lesson: lesson.id, finished: [...finished] }));
+    } catch { /* private browsing: progress simply is not kept */ }
+  };
+
+  /* ---------- lesson panel ---------- */
+
+  const nav = $('#steps');
+  lessons.forEach((l, i) => {
+    nav.append(h('button', {
+      type: 'button', 'data-tip-title': `${i + 1}. ${l.title}`, 'data-tip': `Part: ${l.part}`,
+      'aria-label': `Lesson ${i + 1}: ${l.title}`, onclick: () => go(i),
+    }, i + 1));
+  });
+
+  function go(index) {
+    const next = lessons[index];
+    if (!next) return;
+    clearToast();
+    quietly(() => {
+      close(lesson);
+      lesson = next;
+      events = new Set();
+      recipe = null;
+      open(lesson);
+    });
+    // A choice that is already showing counts as tried.
+    for (const [key, v] of Object.entries(engine.params)) if (typeof v === 'string') events.add(`${key}:${v}`);
+    tasks = lesson.tasks.map((t) => ({ ...t, ok: false }));
+
+    const last = index === lessons.length - 1;
+    $('#part').textContent = `${lesson.part} · Lesson ${index + 1} of ${lessons.length}`;
+    $('#title').textContent = lesson.title;
+    $('#text').innerHTML = lesson.body;
+    $('#recipes').hidden = !lesson.recipes;
+    $('#why').textContent = '';
+    for (const b of $('#recipes .options').children) b.setAttribute('aria-pressed', false);
+    $('#tasks').replaceChildren(...tasks.map((t) => (t.el = h('li', {}, h('i', { 'aria-hidden': 'true' }), h('span', {}, t.text)))));
+    $('#prev').disabled = index === 0;
+    $('#next').hidden = last && !nextPage;
+    $('#next').textContent = !last ? `Next: ${lessons[index + 1].title}` : nextPage ? `Next course: ${nextPage.name}` : '';
+    $('#lesson').scrollTop = 0;
+    save();
+    showProgress();
+  }
+
+  function showProgress() {
+    const index = lessons.indexOf(lesson);
+    [...nav.children].forEach((b, i) => {
+      b.classList.toggle('done', finished.has(lessons[i].id));
+      if (i === index) b.setAttribute('aria-current', 'step');
+      else b.removeAttribute('aria-current');
+    });
+    const current = tasks.find((t) => !t.ok);
+    for (const t of tasks) {
+      t.el.classList.toggle('ok', t.ok);
+      t.el.classList.toggle('current', t === current);
+    }
+    $('#next').classList.toggle('ready', !current);
+  }
+
+  function check(onNote = false) {
+    if (quiet) return;
+    let news = false;
+    for (const t of tasks) {
+      if (t.ok || (t.onNote && !onNote) || !t.done(s)) continue;
+      t.ok = news = true;
+    }
+    if (!news) return;
+    if (tasks.every((t) => t.ok)) {
+      finished.add(lesson.id);
+      save();
+      toast(lesson !== lessons.at(-1) ? 'Lesson complete! Go on when you are ready.'
+        : nextPage ? `Course complete! Next up: ${nextPage.name}.` : 'Course complete. It is all yours now.', 'good');
+    }
+    showProgress();
+    // Only when the lesson has its own scrollbar: on phones this would pull the page away from the synth.
+    if ($('#lesson').scrollHeight > $('#lesson').clientHeight) tasks.find((t) => !t.ok)?.el.scrollIntoView({ block: 'nearest' });
+  }
+
+  $('#prev').addEventListener('click', () => go(lessons.indexOf(lesson) - 1));
+  $('#next').addEventListener('click', () => {
+    if (lesson === lessons.at(-1)) location.href = nextPage.href;
+    else go(lessons.indexOf(lesson) + 1);
+  });
+
+  for (const r of recipes) {
+    $('#recipes .options').append(h('button', {
+      type: 'button',
+      onclick: (e) => {
+        quietly(() => onRecipe(r));
+        recipe = r;
+        record(`recipe:${r.name}`);
+        $('#why').textContent = r.why;
+        for (const b of $('#recipes .options').children) b.setAttribute('aria-pressed', b === e.currentTarget);
+        check();
+      },
+    }, r.name));
+  }
+
+  engine.addEventListener('change', ({ detail: d }) => {
+    if (quiet) return;
+    if (d.type === 'param') {
+      record(d.key);
+      if (typeof d.value === 'string') record(`${d.key}:${d.value}`);
+    }
+    if (d.type === 'note' && recipe) record(`played:${recipe.name}`);
+  });
+
+  /* ---------- volume ---------- */
+
+  let muted = false;
+  const volume = $('#volume');
+  const applyVolume = () => engine.setVolume(muted ? 0 : volume.value / 100);
+  volume.addEventListener('input', () => {
+    muted = false;
+    $('#mute').setAttribute('aria-pressed', false);
+    applyVolume();
+  });
+  const mute = () => {
+    muted = !muted;
+    $('#mute').setAttribute('aria-pressed', muted);
+    applyVolume();
+  };
+  const louder = (by) => {
+    volume.value = +volume.value + by;
+    volume.dispatchEvent(new Event('input'));
+  };
+  $('#mute').addEventListener('click', mute);
+  applyVolume();
+
+  const playButton = $('#transport');
+  playButton.addEventListener('click', transport.toggle);
+  function showTransport() {
+    const on = transport.playing();
+    if (playButton.dataset.on === String(on)) return;
+    playButton.dataset.on = on;
+    playButton.textContent = on ? '■' : '▶';
+    playButton.setAttribute('aria-label', on ? 'Stop the sound' : 'Play the sound');
+  }
+
+  /* ---------- keyboard shortcuts ---------- */
+
+  addShortcut({ group: 'Listen', label: 'Play or stop', combo: 'Space', run: transport.toggle });
+  addShortcut({ group: 'Listen', label: 'Mute', combo: 'M', run: mute });
+  addShortcut({ group: 'Listen', label: 'Quieter', combo: '−', run: () => louder(-5), repeat: true });
+  addShortcut({ group: 'Listen', label: 'Louder', combo: '=', run: () => louder(5), repeat: true });
+  addShortcut({ group: 'Lessons', label: 'Next', combo: 'N', run: () => $('#next').click(), when: () => !$('#next').hidden });
+  addShortcut({ group: 'Lessons', label: 'Back', combo: 'B', run: () => $('#prev').click(), when: () => !$('#prev').disabled });
+  PAGES.forEach((p, i) => addShortcut({ group: 'Lessons', label: `${p.name} course`, combo: `Shift+${i + 1}`, keys: ['Shift', i + 1], run: () => p.id !== page && (location.href = p.href) }));
+  const viewKey = (label, key, run) => addShortcut({ group: 'View', label, combo: `Shift+${key}`, keys: ['Shift', key], run });
+  viewKey('Waveform', 'W', () => toggleScreen('wave'));
+  viewKey('Harmonics', 'H', () => toggleScreen('spectrum'));
+  viewKey('Spectrogram', 'S', () => toggleScreen('spectrogram'));
+  viewKey('Screen layout', 'L', toggleLayout);
+  viewKey('Dark mode', 'D', toggleTheme);
+
+  /* ---------- the hint that points at what to do next ---------- */
+
+  const coach = $('#coach');
+  function placeCoach(task) {
+    const busy = document.body.matches('.turning, .patching, .sizing, .moving, .mystery') || $('.testing') || tooltips.visible() || $('#welcome').open;
+    const target = !task || busy ? null : document.querySelector(`[data-key="${task.at}"]`);
+    const r = target?.getBoundingClientRect();
+    const visible = r?.width && r.bottom > 0 && r.top < innerHeight && r.left < innerWidth && r.right > 0;
+    coach.classList.toggle('show', !!visible);
+    if (!visible) return;
+    if (coach.textContent !== task.coach) coach.textContent = task.coach;
+    const { offsetWidth: w, offsetHeight: ht } = coach;
+    const below = r.bottom + ht + 14 < innerHeight;
+    const middle = r.left + r.width / 2;
+    const left = Math.max(8, Math.min(innerWidth - w - 8, middle - w / 2));
+    coach.classList.toggle('above', !below);
+    coach.style.setProperty('--tail', `${Math.max(14, Math.min(w - 14, middle - left))}px`);
+    coach.style.left = `${left}px`;
+    coach.style.top = `${below ? r.bottom + 10 : r.top - ht - 10}px`;
+  }
+
+  /* ---------- start ---------- */
+
+  const wake = () => engine.ctx.state !== 'running' && engine.ctx.resume();
+
+  // Call once the page's workspace exists.
+  function start(firstLabel) {
+    addEventListener('pointerdown', wake, true);
+    addEventListener('keydown', wake, true);
+    if (navigator.audioSession) navigator.audioSession.type = 'playback'; // sound on iPhone even with the silent switch on
+
+    const resumeAt = Math.max(0, lessons.findIndex((l) => l.id === saved.lesson));
+    $('#start').textContent = resumeAt ? `Continue: ${lessons[resumeAt].title}` : firstLabel;
+    $('#restart').hidden = !resumeAt;
+    $('#start').addEventListener('click', () => $('#welcome').close());
+    $('#restart').addEventListener('click', () => {
+      finished.clear();
+      go(0);
+      $('#welcome').close();
+    });
+    go(resumeAt);
+    $('#welcome').showModal();
+
+    let last = performance.now();
+    requestAnimationFrame(function tick(t) {
+      const dt = Math.min(0.05, (t - last) / 1000);
+      last = t;
+      frame(dt, lesson);
+      showTransport();
+      const task = tasks.find((k) => !k.ok);
+      onTask?.(task);
+      placeCoach(task);
+      requestAnimationFrame(tick);
+    });
+  }
+
+  return { start, record, check };
+}

@@ -1,0 +1,268 @@
+// What each module looks like: its controls, its jacks, and the tooltip for every part.
+// The engine takes its default values from here and the rack draws itself from here.
+
+const hz = (v) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 1 : 2)} kHz` : `${Math.round(v)} Hz`);
+const secs = (v) => (v < 1 ? `${v < 0.01 ? (v * 1000).toFixed(1) : Math.round(v * 1000)} ms` : `${v.toFixed(2)} s`);
+const pct = (v) => `${Math.round(v * 100)}%`;
+const octs = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)} oct`;
+
+// stage: which part of an envelope a knob sets, so it can wear that part's colour.
+const time = (stage, label, value, tip, max = 4) => ({ stage, label, min: 0.001, max, log: true, value, fmt: secs, tip });
+
+// How far the oscillator's LFO input bends the pitch, in semitones.
+export const fmDepth = (p) => (p['vco.range'] === 'coarse' ? Math.round(p['vco.fmamt'] * 24) : p['vco.fmamt']);
+
+// Which kinds of output can drive which kinds of input. An input that waits for a signal to go
+// high (PULSE) also takes the LFO: see Engine.refusal.
+const AUDIO = ['audio'];
+const PULSE = ['gate', 'clock'];
+const ANY = ['pitch', 'gate', 'clock', 'cv', 'audio'];
+
+// Parts marked `needs` only appear when one of these is on the bench, or in the lesson's module list.
+const MODULATOR = ['lfo', 'vco2', 'ring'];
+
+const semis = (v) => `${v > 0 ? '+' : ''}${Math.round(v)}`;
+const slowHz = (v) => (v < 100 ? `${v.toFixed(v < 10 ? 2 : 1)} Hz` : hz(v));
+
+const envelope = (name, target, defaults) => ({
+  name,
+  tag: 'EG',
+  kind: 'envelope',
+  tip: `Each time a gate arrives, this draws a voltage that rises and falls over time. Patch it into ${target}.`,
+  controls: {
+    shape: {
+      label: 'Shape', value: 'ADSR', options: [
+        ['AD', 'AD', 'Attack, Decay. One shot: it ignores how long you hold the key. Good for drums and plucks.'],
+        ['AR', 'AR', 'Attack, Release. Rises, stays at full while you hold, then falls.'],
+        ['ADSR', 'ADSR', 'Attack, Decay, Sustain, Release. The classic, found on nearly every synth.'],
+        ['AHDSR', 'AHDSR', 'Adds Hold: the level stays at its peak for a set time before the decay begins.'],
+        ['DAHDSR', 'DAHDSR', 'Adds Delay as well: the envelope waits before it starts.'],
+      ],
+    },
+    delay: { ...time('delay', 'Delay', 0.15, 'How long to wait after the key press before anything happens.', 2), shapes: ['DAHDSR'] },
+    a: { ...time('a', 'Attack', defaults.a, 'The time taken to rise from silence to full. Short is punchy, long fades in.'), shapes: null },
+    h: { ...time('h', 'Hold', 0.15, 'How long to stay at full level before the decay begins.', 2), shapes: ['AHDSR', 'DAHDSR'] },
+    d: { ...time('d', 'Decay', defaults.d, 'The time taken to fall from the peak to the sustain level.'), shapes: ['AD', 'ADSR', 'AHDSR', 'DAHDSR'] },
+    s: {
+      stage: 's', label: 'Sustain', min: 0, max: 1, value: defaults.s, fmt: pct, shapes: ['ADSR', 'AHDSR', 'DAHDSR'],
+      tip: 'The level held for as long as the key is down. This one is a level. The others are times.',
+    },
+    r: { ...time('r', 'Release', defaults.r, 'The time taken to fade to nothing after you let go of the key.', 6), shapes: ['AR', 'ADSR', 'AHDSR', 'DAHDSR'] },
+  },
+  jacks: {
+    gate: { label: 'Gate', dir: 'in', accepts: PULSE, tip: 'Gate on starts the envelope. Gate off starts the release.' },
+    out: { label: 'Out', dir: 'out', signal: 'cv', tip: 'The envelope as a control voltage, from 0 (closed) to 1 (fully open).' },
+  },
+});
+
+export const MODULES = {
+  vco: {
+    name: 'Oscillator', tag: 'VCO', kind: 'oscillator',
+    tip: 'Voltage-Controlled Oscillator. It repeats one wave shape over and over, and is the raw material for everything else.',
+    controls: {
+      wave: {
+        label: 'Wave', value: 'sine', icons: true, options: [
+          ['sine', 'Sine', 'Only the fundamental. No overtones at all.'],
+          ['triangle', 'Tri', 'Odd harmonics only, and they fade very fast. Soft and flute-like.'],
+          ['sawtooth', 'Saw', 'Every harmonic, odd and even. Bright and buzzy: the subtractive favourite.'],
+          ['square', 'Square', 'Odd harmonics only, but strong ones. Hollow, like a clarinet.'],
+        ],
+      },
+      tune: { label: 'Tune', min: 32.703, max: 1046.5, log: true, value: 130.813, fmt: hz, tip: 'The pitch when the V/Oct input is at 0 volts, or has nothing plugged in.' },
+      width: { label: 'Width', min: 0.05, max: 0.95, value: 0.5, fmt: pct, needs: MODULATOR, tip: 'Pulse width: how much of each cycle a square wave spends high. 50% is a true square. Other waves ignore it.' },
+      pwmamt: { label: 'PWM', min: 0, max: 1, value: 0, fmt: pct, needs: MODULATOR, tip: 'How far the voltage at the PWM input moves the pulse width.' },
+      fmamt: {
+        label: 'Bend', min: 0, max: 1, value: 0, needs: MODULATOR, follows: 'range',
+        fmt: (v, p) => (p['vco.range'] === 'coarse' ? `±${fmDepth(p)} st` : `±${Math.round(v * 100)} ct`),
+        tip: 'How far the voltage at the Pitch input bends the note. 100 cents (ct) make one semitone (st).',
+      },
+      range: {
+        label: 'Bend range', value: 'fine', needs: MODULATOR, options: [
+          ['fine', 'Fine', 'Up to one semitone each way. For vibrato.'],
+          ['coarse', 'Coarse', 'Up to two octaves each way, in whole semitones. For trills, sirens and arcade sounds.'],
+        ],
+      },
+    },
+    jacks: {
+      voct: { label: 'V/Oct', dir: 'in', accepts: ANY, tip: 'One volt per octave. Each extra volt doubles the frequency, which raises the pitch by an octave.' },
+      fm: { label: 'Pitch', dir: 'in', accepts: ANY, needs: MODULATOR, tip: 'A voltage here bends the pitch. Bend sets how far.' },
+      pwm: { label: 'PWM', dir: 'in', accepts: ANY, needs: MODULATOR, tip: 'Pulse Width Modulation. A voltage here moves the pulse width.' },
+      out: { label: 'Out', dir: 'out', signal: 'audio', tip: 'The raw wave. It never stops, whether or not anyone is playing.' },
+    },
+  },
+  vco2: {
+    name: 'Oscillator 2', tag: 'VCO', kind: 'oscillator',
+    tip: 'A second, simpler oscillator. It runs from far too slow to hear all the way up to a whistle, so it can be a sound or a control signal.',
+    controls: {
+      wave: {
+        label: 'Wave', value: 'sine', icons: true, options: [
+          ['sine', 'Sine', 'One frequency and nothing else. The cleanest choice for multiplying.'],
+          ['triangle', 'Tri', 'Odd harmonics that fade fast.'],
+          ['sawtooth', 'Saw', 'Every harmonic.'],
+          ['square', 'Square', 'Odd harmonics only.'],
+        ],
+      },
+      tune: { label: 'Tune', min: 0.5, max: 2000, log: true, value: 220, fmt: slowHz, tip: 'Below about 20 Hz you hear movement. Above it, you hear a tone.' },
+    },
+    jacks: {
+      voct: { label: 'V/Oct', dir: 'in', accepts: ANY, tip: 'One volt per octave, exactly like the first oscillator.' },
+      out: { label: 'Out', dir: 'out', signal: 'audio', tip: 'The raw wave. Listen to it, or use it to move something else.' },
+    },
+  },
+  ring: {
+    name: 'Multiplier', tag: 'A×B', kind: 'utility',
+    tip: 'Multiplies two signals, moment by moment. With two sounds it is called a ring modulator.',
+    controls: {},
+    jacks: {
+      a: { label: 'A', dir: 'in', accepts: ANY, tip: 'The first signal.' },
+      b: { label: 'B', dir: 'in', accepts: ANY, tip: 'The second signal. With nothing here, everything is multiplied by zero.' },
+      out: { label: 'A × B', dir: 'out', from: ['ring.a', 'ring.b'], tip: 'The two multiplied together. If either is a sound, so is the result.' },
+    },
+  },
+  vcf: {
+    name: 'Filter', tag: 'VCF', kind: 'filter',
+    tip: 'Voltage-Controlled Filter. It takes harmonics away. This is the "subtractive" in subtractive synthesis.',
+    controls: {
+      mode: {
+        label: 'Mode', value: 'lowpass', options: [
+          ['lowpass', 'Low pass', 'Lets the lows through and removes what is above the cutoff.'],
+          ['bandpass', 'Band pass', 'Keeps a band around the cutoff and removes both sides.'],
+          ['highpass', 'High pass', 'Lets the highs through and removes what is below the cutoff.'],
+        ],
+      },
+      slope: {
+        label: 'Slope (dB/oct)', value: 24, options: [
+          [6, '6', 'One pole. Very gentle, and it cannot resonate in low or high pass.'],
+          [12, '12', 'Two poles. Open and buzzy, a classic Oberheim-style slope.'],
+          [18, '18', 'Three poles. In between, and a little unusual.'],
+          [24, '24', 'Four poles. Steep and smooth, the classic Moog-style slope.'],
+        ],
+      },
+      cutoff: { label: 'Cutoff', min: 30, max: 18000, log: true, value: 18000, fmt: hz, tip: 'The frequency where the filter starts to bite.' },
+      res: { label: 'Resonance', min: 0, max: 1, value: 0, fmt: pct, tip: 'Boosts the harmonics right at the cutoff. Turn it up, then sweep the cutoff.' },
+      amt: { label: 'Env amt', min: -6, max: 6, value: 0, fmt: octs, tip: 'How far, in octaves, the voltage at the Env input moves the cutoff. Negative values push it down.' },
+      lfoamt: { label: 'LFO amt', min: 0, max: 4, value: 0, fmt: octs, needs: MODULATOR, tip: 'How far, in octaves each way, the voltage at the LFO input moves the cutoff.' },
+    },
+    jacks: {
+      in: { label: 'In', dir: 'in', accepts: AUDIO, tip: 'The sound to be filtered.' },
+      env: { label: 'Env', dir: 'in', accepts: ANY, tip: 'A voltage here moves the cutoff. Env amt sets how far.' },
+      lfo: { label: 'LFO', dir: 'in', accepts: ANY, needs: MODULATOR, tip: 'A second way to move the cutoff. LFO amt sets how far.' },
+      out: { label: 'Out', dir: 'out', signal: 'audio', tip: 'What is left after the filter has done its work.' },
+    },
+  },
+  vca: {
+    name: 'Amplifier', tag: 'VCA', kind: 'amplifier',
+    tip: 'Voltage-Controlled Amplifier. Think of a volume knob turned by a voltage instead of a hand.',
+    controls: {
+      level: { label: 'Level', min: 0, max: 1, value: 0.8, fmt: pct, tip: 'How loud the sound gets when the control voltage is at its maximum.' },
+      amamt: { label: 'Tremolo', min: 0, max: 1, value: 0, fmt: pct, needs: MODULATOR, tip: 'How deeply the voltage at the LFO input dips the volume.' },
+    },
+    jacks: {
+      in: { label: 'In', dir: 'in', accepts: AUDIO, tip: 'The sound whose volume you want to control.' },
+      cv: { label: 'CV', dir: 'in', accepts: ANY, tip: 'Control Voltage. 0 is silent and 1 is full volume. With nothing plugged in, the amplifier stays shut.' },
+      am: { label: 'LFO', dir: 'in', accepts: ANY, needs: MODULATOR, tip: 'A second volume control, on top of the envelope. Tremolo sets how deep.' },
+      out: { label: 'Out', dir: 'out', signal: 'audio', tip: 'The sound after its volume has been shaped.' },
+    },
+  },
+  out: {
+    name: 'Speaker', tag: 'OUT', kind: 'speaker',
+    tip: 'Whatever reaches this module comes out of your speakers and appears on the three screens.',
+    controls: {},
+    jacks: { in: { label: 'In', dir: 'in', accepts: AUDIO, tip: 'Plug a sound in here to hear it.' } },
+  },
+  lfo: {
+    name: 'LFO', tag: 'LFO', kind: 'lfo',
+    tip: 'Low-Frequency Oscillator. The same idea as the main oscillator, but usually too slow to hear. You use it to move other things.',
+    controls: {
+      shape: {
+        label: 'Shape', value: 'sine', icons: true, options: [
+          ['sine', 'Sine', 'Smooth both ways. The natural choice for vibrato.'],
+          ['triangle', 'Tri', 'Steady up, steady down, with a sharp turn at each end.'],
+          ['sawup', 'Saw up', 'Climbs steadily, then drops at once. Also called a ramp.'],
+          ['sawdown', 'Saw down', 'Jumps up, then falls steadily. A bit like a repeating pluck.'],
+          ['square', 'Pulse', 'Only two values, high and low. For trills and on/off effects.'],
+          ['random', 'Random', 'A new random value every cycle. Also called sample and hold.'],
+        ],
+      },
+      rate: { label: 'Rate', min: 0.05, max: 40, log: true, value: 5, fmt: (v) => `${v < 10 ? v.toFixed(2) : v.toFixed(1)} Hz`, tip: 'How many cycles each second. Above about 20 Hz it starts to sound like a tone of its own.' },
+      width: { label: 'Width', min: 0.05, max: 0.95, value: 0.5, fmt: pct, shapes: ['square'], tip: 'How much of each cycle the pulse spends high.' },
+      slew: {
+        label: 'Slew', min: 0, max: 1, value: 0, fmt: (v) => `${Math.round(v * 1000)} ms`, shapes: ['random'],
+        tip: 'A slew limiter caps how fast the value may change. This is the time it needs to cross the full range. 0 jumps, higher glides.',
+      },
+      phase: { label: 'Phase', min: 0, max: 360, value: 0, fmt: (v) => `${Math.round(v)}°`, tip: 'Where in its cycle the LFO starts on each key press. It only matters while Retrigger is on.' },
+      retrig: {
+        label: 'Retrigger', value: 'off', options: [
+          ['off', 'Off', 'The LFO runs freely and ignores the keys, so every note catches it somewhere different.'],
+          ['on', 'On', 'Every key press restarts the LFO at the Phase setting, so every note moves the same way.'],
+        ],
+      },
+    },
+    jacks: {
+      out: { label: 'Out', dir: 'out', signal: 'cv', tip: 'The LFO as a control voltage, swinging between −1 and +1.' },
+    },
+  },
+  keys: {
+    name: 'Keyboard', tag: 'CV', kind: 'keyboard',
+    tip: 'Turns your computer keys into voltages: one says which note, the other says when.',
+    controls: {},
+    jacks: {
+      pitch: { label: 'Pitch CV', dir: 'out', signal: 'pitch', tip: 'Which key? A voltage that goes up by 1/12 volt for each semitone.' },
+      gate: { label: 'Gate CV', dir: 'out', signal: 'gate', tip: 'Is a key down? 1 while you hold it, 0 when you let go.' },
+      mod: { label: 'Mod CV', dir: 'out', signal: 'cv', needs: ['wheels'], tip: 'The modulation wheel: 0 at the bottom, 1 at the top. It does nothing until you patch it somewhere.' },
+    },
+  },
+  clock: {
+    name: 'Clock', tag: 'CLK', kind: 'timing',
+    tip: 'Sends a steady stream of pulses, like a metronome for machines. Anything that listens to it stays in time.',
+    controls: {
+      tempo: { label: 'Tempo', min: 40, max: 240, value: 120, fmt: (v) => `${Math.round(v)} BPM`, tip: 'Beats per minute.' },
+    },
+    jacks: {
+      x1: { label: '×1', dir: 'out', signal: 'clock', tip: 'One pulse on every beat (quarter notes).' },
+      x2: { label: '×2', dir: 'out', signal: 'clock', tip: 'Two pulses per beat (eighth notes).' },
+      x4: { label: '×4', dir: 'out', signal: 'clock', tip: 'Four pulses per beat (sixteenth notes).' },
+    },
+  },
+  seq: {
+    name: 'Sequencer', tag: 'SEQ', kind: 'timing',
+    tip: 'Eight stored voltages. Each clock pulse moves it to the next one, and after the eighth it starts again.',
+    controls: Object.fromEntries([0, 3, 7, 12, 10, 7, 3, 5].map((value, i) => [`s${i + 1}`, {
+      label: `${i + 1}`, min: 0, max: 24, value, fmt: semis, tip: `Step ${i + 1}: how many semitones above the oscillator’s own note.`,
+    }])),
+    jacks: {
+      clock: { label: 'Clock', dir: 'in', accepts: PULSE, clock: true, tip: 'Each time this goes from low to high, the sequencer moves on one step.' },
+      pitch: { label: 'Pitch', dir: 'out', signal: 'pitch', tip: 'The voltage stored in the current step, at one volt per octave.' },
+      gate: { label: 'Gate', dir: 'out', signal: 'gate', tip: 'High for as long as the clock pulse is high, so wider pulses make longer notes.' },
+    },
+  },
+  mult: {
+    name: 'Multiple', tag: 'MULT', kind: 'utility',
+    tip: 'Copies one signal to several places. Nothing is changed and nothing is added.',
+    controls: {},
+    jacks: {
+      in: { label: 'In', dir: 'in', accepts: ANY, tip: 'The signal to copy.' },
+      ...Object.fromEntries(['a', 'b', 'c'].map((n) => [n, { label: n.toUpperCase(), dir: 'out', from: ['mult.in'], tip: 'An exact copy of whatever is plugged into In.' }])),
+    },
+  },
+  fenv: envelope('Filter envelope', "the filter's Env input", { a: 0.004, d: 0.4, s: 0.3, r: 0.3 }),
+  env: envelope('Amp envelope', "the amplifier's CV input", { a: 0.01, d: 0.3, s: 0.6, r: 0.25 }),
+};
+
+// The five kinds of signal. Each has a cable colour of the same name in the stylesheet.
+export const SIGNALS = {
+  audio: 'Audio',
+  pitch: 'V/Oct pitch',
+  gate: 'Gate',
+  cv: 'Modulation',
+  clock: 'Clock',
+};
+
+export const controlSpec = (key) => {
+  const [id, name] = key.split('.');
+  return MODULES[id].controls[name];
+};
+export const jackSpec = (key) => {
+  const [id, name] = key.split('.');
+  return MODULES[id].jacks[name];
+};

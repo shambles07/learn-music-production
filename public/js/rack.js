@@ -1,0 +1,683 @@
+// The patch bay: modules, jacks, and the cables between them.
+
+import { MODULES, SIGNALS, jackSpec } from './modules.js';
+import { hzToNoteName, filterMagnitude, lfoAt } from './dsp.js';
+import { view, saveView, SIDES } from './view.js';
+import { h, knob, choice, toast, fitCanvas, css, reducedMotion, waveColour } from './ui.js';
+
+const SVG = 'http://www.w3.org/2000/svg';
+const SNAP = 46; // how close (px) a loose plug must be to jump into a jack
+const GRID = 11; // dropped modules line up to this
+const HOME = 'bottom'; // the edge a module's jacks are on until someone turns it
+const GAP = 6;
+// Left to right in the rack: what plays, then what makes the sound, then what shapes it.
+const ORDER = ['keys', 'clock', 'seq', 'mult', 'lfo', 'vco', 'vco2', 'ring', 'vcf', 'fenv', 'vca', 'env', 'out'];
+
+export class Rack {
+  // onEvent(tag): tells the lesson what the learner did
+  constructor(root, engine, onEvent = () => {}) {
+    this.engine = engine;
+    this.onEvent = onEvent;
+    this.controls = {};
+    this.jacks = {};
+    this.modules = {};
+    this.cables = new Map(); // input key -> drawn cable
+    this.armed = null;
+    this.drag = null;
+    this.ghost = null;
+
+    const row = h('div', { class: 'row' });
+    this.svg = document.createElementNS(SVG, 'svg');
+    this.svg.setAttribute('class', 'cables');
+    this.svg.setAttribute('aria-hidden', 'true');
+    this.bench = h('div', { class: 'bench' }, row, this.svg);
+    this.space = h('div', { class: 'bench-space' }, this.bench); // takes up the room the scaled bench needs
+    this.view = h('div', { class: 'bench-view' }, this.space);
+    this.legend = h('ul', { class: 'legend', 'aria-label': 'What the colours and labels mean' });
+    this.shrink = h('button', { type: 'button', 'data-key': 'rack.mini', 'aria-pressed': false, 'data-tip-title': 'Minimize', 'data-tip': 'Shrink every module to its name and its jacks, to see how the patch is wired.', onclick: () => this.#miniAll() }, 'Minimize');
+    this.tidy = h('button', { type: 'button', 'data-key': 'rack.tidy', 'data-tip-title': 'Tidy up', 'data-tip': 'Put these modules back where they started.', onclick: () => this.#tidy() }, 'Tidy up');
+    this.root = root;
+    this.scale = 1;
+    root.append(h('div', { class: 'rack-bar' }, this.legend, this.shrink, this.tidy), this.view);
+    for (const id of ORDER) row.append((this.modules[id] = this.#module(id, MODULES[id])));
+
+    this.ghostPath = this.#path('ghost');
+    this.loosePath = this.#path('loose');
+
+    engine.addEventListener('change', ({ detail: d }) => {
+      if (d.type === 'param') this.#showParam(d.key);
+      if (d.type === 'cable') this.#addCable(d.from, d.to);
+      if (d.type === 'uncable') this.#removeCable(d.to);
+    });
+    for (const key of Object.keys(this.controls)) this.#showParam(key);
+    new ResizeObserver(() => requestAnimationFrame(() => this.#fit())).observe(this.view);
+    document.addEventListener('keydown', (e) => e.key === 'Escape' && this.#disarm());
+  }
+
+  /* ---------- building ---------- */
+
+  #module(id, m) {
+    const body = h('div', { class: 'body' });
+    for (const [name, spec] of Object.entries(m.controls)) {
+      const key = `${id}.${name}`;
+      const c = (spec.options ? choice : knob)(key, spec, this.engine);
+      this.controls[key] = c;
+      if (spec.options) (body.querySelector('.choices') ?? body.appendChild(h('div', { class: 'choices' }))).append(c.el);
+      else (body.querySelector('.knobs') ?? body.appendChild(h('div', { class: 'knobs' }))).append(c.el);
+    }
+    if (m.tag === 'EG' || ['vcf', 'lfo', 'clock', 'ring'].includes(id)) {
+      const screen = h('canvas', { class: 'screen', 'aria-hidden': 'true' });
+      body.insertBefore(screen, body.querySelector('.knobs'));
+      (this.screens ??= {})[id] = screen;
+    }
+    if (id === 'ring')
+      this.taps = ['a', 'b', 'out'].map((n) => {
+        const tap = this.engine.ctx.createAnalyser();
+        this.engine.io[`ring.${n}`].connect(tap);
+        return { tap, data: new Float32Array(tap.fftSize) };
+      });
+    if (id === 'mult') body.append(h('p', { class: 'note' }, 'In → A, B, C'));
+    if (id === 'vco') body.append((this.pitchReadout = h('p', { class: 'lcd' })));
+    if (id === 'keys') {
+      this.keyVolts = h('b');
+      this.gateLamp = h('b', { class: 'lamp' });
+      body.append(h('dl', { class: 'meters' }, h('dt', {}, 'Pitch'), h('dd', {}, this.keyVolts), h('dt', {}, 'Gate'), h('dd', {}, this.gateLamp)));
+    }
+    if (id === 'out') body.append((this.cone = h('div', { class: 'cone', 'aria-hidden': 'true' }, h('i'))));
+
+    const jacks = h('div', { class: 'jacks' }, Object.entries(m.jacks).map(([name, j]) => this.#jack(`${id}.${name}`, j, m)));
+    const tool = (label, icon, onclick) => h('button', { type: 'button', 'aria-label': `${label} ${m.name}`, title: label, onclick }, icon);
+    const header = h('header', { tabindex: 0, 'data-key': `${id}.title`, 'data-tip-title': m.name, 'data-tip': `${m.tip} Drag this bar to move the module.` },
+      h('h3', {}, m.name), h('span', { class: 'tag' }, m.tag),
+      h('div', { class: 'module-tools' }, tool('Turn', '↻', () => this.#turn(id)), tool('Shrink or grow', '–', () => this.#mini(id))));
+    const el = h('section', { class: `module m-${id}`, hidden: true, 'aria-label': m.name, 'data-side': view.rack.sides[id] ?? HOME, style: `--c: var(--m-${m.kind})` }, header, body, jacks);
+    header.addEventListener('pointerdown', (e) => this.#carry(id, e));
+    header.addEventListener('keydown', (e) => {
+      const by = { ArrowLeft: [-2, 0], ArrowRight: [2, 0], ArrowUp: [0, -2], ArrowDown: [0, 2] }[e.key];
+      if (!by || e.target !== header) return;
+      e.preventDefault();
+      this.#loosen();
+      const [x, y] = this.#places.at[id];
+      this.#drop(id, x + by[0] * GRID, y + by[1] * GRID);
+    });
+    return el;
+  }
+
+  /* ---------- arranging ---------- */
+
+  // Modules sit side by side in the rack until one is dragged. From then on every module on this bench has a
+  // place of its own, remembered for each set of modules.
+  get #places() { return view.rack.places[this.layout]; }
+
+  #turn(id) {
+    const el = this.modules[id];
+    const side = SIDES[(SIDES.indexOf(el.dataset.side) + 1) % 4];
+    el.dataset.side = view.rack.sides[id] = side;
+    saveView();
+    this.#fit();
+    this.onEvent('turned');
+  }
+  #mini(id, on = !this.modules[id].classList.contains('mini')) {
+    this.modules[id].classList.toggle('mini', on);
+    this.modules[id].querySelector('.module-tools button:last-child').textContent = on ? '+' : '–';
+    this.#showMini();
+    this.#fit();
+  }
+  get #allMini() { return this.ids.every((id) => this.modules[id].classList.contains('mini')); }
+  #miniAll() {
+    const on = !this.#allMini;
+    for (const id of this.ids) this.#mini(id, on);
+    this.onEvent(on ? 'shrunk' : 'grown');
+  }
+  #showMini() {
+    const on = this.#allMini;
+    this.shrink.setAttribute('aria-pressed', on);
+    this.shrink.textContent = on ? 'Show knobs' : 'Minimize';
+  }
+  #tidy() {
+    delete view.rack.places[this.layout];
+    for (const id of this.ids) {
+      delete view.rack.sides[id];
+      this.modules[id].dataset.side = HOME;
+    }
+    saveView();
+    this.#arrange();
+  }
+  // From rows to free places, without anything appearing to move.
+  #loosen() {
+    if (this.#places) return;
+    const box = this.view.getBoundingClientRect();
+    const at = {};
+    for (const id of this.ids) {
+      const r = this.modules[id].getBoundingClientRect();
+      at[id] = [(r.left - box.left + this.view.scrollLeft) / this.scale, (r.top - box.top + this.view.scrollTop) / this.scale];
+    }
+    view.rack.places[this.layout] = { scale: this.scale, at };
+    this.#arrange();
+  }
+  #arrange() {
+    const places = this.#places;
+    this.bench.classList.toggle('free', !!places);
+    this.tidy.disabled = !places && this.ids.every((id) => this.modules[id].dataset.side === HOME);
+    for (const id of this.ids) {
+      if (places) this.#put(id, ...places.at[id]);
+      else Object.assign(this.modules[id].style, { left: '', top: '' });
+    }
+    this.#fit();
+  }
+  #put(id, x, y) {
+    this.modules[id].style.left = `${x}px`;
+    this.modules[id].style.top = `${y}px`;
+  }
+  #drop(id, x, y) {
+    const { at } = this.#places;
+    at[id] = [Math.round(x / GRID) * GRID, Math.round(y / GRID) * GRID];
+    // Dropped past the top or left edge: make room by moving everything else instead.
+    const shift = [0, 1].map((k) => Math.max(0, GRID - Math.min(...Object.values(at).map((p) => p[k]))));
+    for (const p of Object.values(at)) for (const k of [0, 1]) p[k] += shift[k];
+    saveView();
+    this.#arrange();
+    this.onEvent('moved');
+  }
+  #carry(id, e) {
+    if (e.button || e.target.closest('button')) return;
+    const start = { x: e.clientX, y: e.clientY };
+    let from = null;
+    let to = null;
+    const abort = new AbortController();
+    const on = (type, fn) => window.addEventListener(type, (m) => m.pointerId === e.pointerId && fn(m), { signal: abort.signal });
+    const end = () => {
+      abort.abort();
+      document.body.classList.remove('moving');
+      if (to) this.#drop(id, ...to);
+    };
+    on('pointermove', (m) => {
+      const d = [m.clientX - start.x, m.clientY - start.y];
+      if (!from) {
+        if (Math.hypot(...d) < 5) return;
+        this.#loosen();
+        from = this.#places.at[id];
+        document.body.classList.add('moving');
+        for (const el of Object.values(this.modules)) el.style.zIndex = '';
+        this.modules[id].style.zIndex = 1;
+      }
+      to = [from[0] + d[0] / this.scale, from[1] + d[1] / this.scale];
+      this.#put(id, ...to);
+      this.#measure();
+    });
+    on('pointerup', end);
+    on('pointercancel', end);
+  }
+
+  #jack(key, j, m) {
+    const el = h('button', {
+      type: 'button', class: `jack ${j.dir}`, 'data-key': key,
+      'aria-label': `${m.name} ${j.label} ${j.dir === 'in' ? 'input' : 'output'}`,
+      'data-tip-title': `${j.label} (${j.dir === 'in' ? 'input' : 'output'})`, 'data-tip': j.tip,
+    }, h('span', {}, j.label), h('i'));
+    el.addEventListener('pointerdown', (e) => this.#grab(key, e));
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.#press(key);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && this.engine.cables.has(key)) {
+        this.engine.disconnect(key);
+        toast('Unplugged');
+      }
+    });
+    this.jacks[key] = el;
+    return el;
+  }
+
+  #path(cls, parent = this.svg) {
+    const p = document.createElementNS(SVG, 'path');
+    p.setAttribute('class', cls);
+    parent.append(p);
+    return p;
+  }
+
+  #showParam(key) {
+    this.controls[key].show();
+    const [id, name] = key.split('.');
+    for (const [n, spec] of Object.entries(MODULES[id].controls))
+      if (spec.follows === name) this.controls[`${id}.${n}`].show();
+    if (id === 'lfo') this.controls['lfo.phase'].el.classList.toggle('idle', this.engine.params['lfo.retrig'] === 'off');
+    if (name === 'shape')
+      for (const [n, spec] of Object.entries(MODULES[id].controls))
+        if (spec.shapes) this.controls[`${id}.${n}`].el.hidden = !spec.shapes.includes(this.engine.params[key]);
+  }
+
+  // ids: the modules on the bench, plus any other parts that something `needs`. hide: controls not taught yet.
+  show(ids, hide = []) {
+    this.ids = ORDER.filter((id) => ids.includes(id));
+    this.layout = this.ids.join();
+    const missing = (spec) => !!spec.needs && !spec.needs.some((id) => ids.includes(id));
+    for (const [id, el] of Object.entries(this.modules)) {
+      el.hidden = !ids.includes(id);
+      // Some parts only make sense once another module is on the bench.
+      const { controls, jacks } = MODULES[id];
+      for (const [n, spec] of Object.entries(controls)) if (spec.needs || !spec.shapes) this.controls[`${id}.${n}`].el.hidden = missing(spec) || hide.includes(`${id}.${n}`);
+      for (const [n, spec] of Object.entries(jacks)) if (spec.needs) this.jacks[`${id}.${n}`].hidden = missing(spec);
+    }
+    this.bench.classList.toggle('with-lfo', !missing(MODULES.vco.jacks.fm));
+    this.#disarm();
+    for (const id of this.ids) this.#mini(id, false);
+    const signals = new Set(this.ids.flatMap((id) => Object.values(MODULES[id].jacks).map((j) => j.signal)));
+    this.legend.replaceChildren(
+      ...Object.entries(SIGNALS).filter(([s]) => signals.has(s)).map(([s, name]) => h('li', { class: 'wire-key', style: `--c: var(--${s})` }, name)),
+      h('li', { class: 'jack-key' }, 'Input'), h('li', { class: 'jack-key out' }, 'Output'));
+    this.#arrange();
+  }
+
+  // Shrink or grow the whole bench so every jack is on screen without scrolling. This uses a
+  // transform and not CSS zoom, because Safari reports the wrong positions for zoomed elements.
+  #fit() {
+    const { bench, view: box, root } = this;
+    if (root.hidden || !this.ids) return;
+    const phone = matchMedia('(max-width: 920px)').matches; // there the page scrolls, so only the width matters
+    const places = this.#places;
+    const pad = 16;
+    const sizes = this.ids.map((id) => [this.modules[id].offsetWidth, this.modules[id].offsetHeight]);
+    const [W, H] = [box.clientWidth, box.clientHeight];
+    let size;
+    if (places) {
+      size = [0, 1].map((k) => pad + Math.max(...this.ids.map((id, i) => places.at[id][k] + sizes[i][k])));
+      this.scale = Math.min(places.scale, Math.max(0.5, phone ? W / size[0] : Math.min(W / size[0], H / size[1])));
+      size = [Math.max(size[0], W / this.scale), phone ? size[1] : Math.max(size[1], H / this.scale)];
+    } else {
+      // One row if it fits well, otherwise as many as make the modules largest.
+      this.scale = 0;
+      for (let rows = 1; rows <= Math.min(4, sizes.length); rows++) {
+        const fit = this.#wrap(sizes, rows, pad);
+        const scale = Math.min(1.2, phone ? W / fit[0] : Math.min(W / fit[0], H / fit[1]));
+        if (scale > this.scale * 1.05 && !(phone && this.scale >= 0.8)) [this.scale, size] = [scale, fit];
+      }
+      this.scale = Math.max(this.scale, 0.55);
+    }
+    bench.style.width = `${size[0]}px`;
+    bench.style.height = `${size[1]}px`;
+    bench.style.transform = `scale(${this.scale})`;
+    this.space.style.width = `${Math.floor(size[0] * this.scale)}px`;
+    this.space.style.height = `${Math.floor(size[1] * this.scale)}px`;
+    this.#measure();
+  }
+  // The narrowest bench that holds the modules in this many rows.
+  #wrap(sizes, rows, pad) {
+    const lay = (max) => {
+      const lines = [];
+      for (const [w, ht] of sizes) {
+        const line = lines.at(-1);
+        if (line && line.w + GAP + w <= max) Object.assign(line, { w: line.w + GAP + w, h: Math.max(line.h, ht) });
+        else lines.push({ w, h: ht });
+      }
+      return lines;
+    };
+    let max = Math.max(...sizes.map(([w]) => w));
+    while (lay(max).length > rows) max += 4;
+    const lines = lay(max);
+    return [max + pad * 2 + 1, lines.reduce((sum, l) => sum + l.h, 0) + (lines.length - 1) * 16 + pad * 2];
+  }
+
+  /* ---------- positions and cables ---------- */
+
+  #measure() {
+    const b = this.bench.getBoundingClientRect();
+    this.points = {};
+    for (const [key, el] of Object.entries(this.jacks)) {
+      const r = el.querySelector('i').getBoundingClientRect();
+      if (r.width) this.points[key] = this.#local(r.left + r.width / 2, r.top + r.height / 2, b);
+    }
+  }
+
+  // Page position -> position on the bench, whatever its scale.
+  #local(x, y, b = this.bench.getBoundingClientRect()) {
+    return { x: (x - b.left) / this.scale, y: (y - b.top) / this.scale };
+  }
+
+  #curve(a, b, sag) {
+    return `M${a.x} ${a.y}C${a.x + (b.x - a.x) * 0.15} ${a.y + sag} ${b.x - (b.x - a.x) * 0.15} ${b.y + sag} ${b.x} ${b.y}`;
+  }
+  #sag(a, b) { return Math.min(46, 16 + Math.abs(b.x - a.x) * 0.12); }
+
+  #addCable(from, to) {
+    const g = document.createElementNS(SVG, 'g');
+    this.svg.insertBefore(g, this.ghostPath);
+    const c = { from, g, paths: ['shade', 'wire', 'flow'].map((cls) => this.#path(cls, g)) };
+    c.stretch = reducedMotion.matches ? 1 : 0.2; // springs out to its resting droop
+    c.speed = 0;
+    this.cables.set(to, c);
+    this.#markPlugged();
+  }
+  #removeCable(to) {
+    this.cables.get(to)?.g.remove();
+    this.cables.delete(to);
+    this.#markPlugged();
+  }
+  #markPlugged() {
+    const used = new Set([...this.engine.cables].flat());
+    const colour = (signal) => (signal ? `var(--${signal})` : '');
+    for (const [key, el] of Object.entries(this.jacks)) {
+      el.classList.toggle('plugged', used.has(key));
+      const from = this.engine.cables.get(key);
+      const signal = jackSpec(key).dir === 'out' ? this.engine.trace(key).signal : from && this.engine.cableSignal(from, key);
+      el.style.setProperty('--c', colour(signal));
+    }
+    // What a multiple passes on depends on what is plugged into it, so look at every cable again.
+    for (const [to, c] of this.cables) c.g.style.setProperty('--c', colour(this.engine.cableSignal(c.from, to)));
+  }
+
+  setGhost(from, to) { this.ghost = from ? { from, to } : null; }
+
+  /* ---------- patching ---------- */
+
+  #inOut(a, b) { return jackSpec(a).dir === 'out' ? [a, b] : [b, a]; }
+
+  #connect(a, b) {
+    if (jackSpec(a).dir === jackSpec(b).dir) {
+      toast(`Both of those are ${jackSpec(a).dir}puts. A cable runs from an output to an input.`, 'warn');
+      this.onEvent(`refused:${jackSpec(a).dir}`);
+      return false;
+    }
+    const [from, to] = this.#inOut(a, b);
+    const no = this.engine.refusal(from, to);
+    if (no) {
+      toast(no, 'warn');
+      return false;
+    }
+    this.engine.connect(from, to);
+    return true;
+  }
+
+  #mark(fixed) {
+    for (const [key, el] of Object.entries(this.jacks)) {
+      const fits = fixed && jackSpec(key).dir !== jackSpec(fixed).dir && !this.engine.refusal(...this.#inOut(fixed, key));
+      el.classList.toggle('fits', !!fits);
+      el.classList.toggle('dim', !!fixed && !fits && key !== fixed);
+    }
+    document.body.classList.toggle('patching', !!fixed);
+  }
+
+  // Click-then-click patching: also how the keyboard does it.
+  #press(key) {
+    if (!this.armed) {
+      this.armed = key;
+      this.jacks[key].classList.add('armed');
+      this.#mark(key);
+      toast('Now choose where the other end goes. Esc cancels.');
+      return;
+    }
+    const first = this.armed;
+    this.#disarm();
+    if (first !== key) this.#connect(first, key);
+  }
+  #disarm() {
+    if (!this.armed) return;
+    this.jacks[this.armed].classList.remove('armed');
+    this.armed = null;
+    this.#mark(null);
+  }
+
+  #grab(key, e) {
+    if (e.button) return;
+    e.preventDefault();
+    this.jacks[key].focus({ preventScroll: true });
+    if (this.armed) return this.#press(key);
+
+    this.#measure();
+    const pulledFrom = this.engine.cables.get(key); // an occupied input: pull its plug out
+    const fixed = pulledFrom ?? key;
+    const start = { x: e.clientX, y: e.clientY };
+    const drag = (this.drag = { fixed, at: this.points[key], target: null, moved: false, hides: pulledFrom ? key : null });
+    const abort = new AbortController();
+    const on = (type, fn) => window.addEventListener(type, (m) => m.pointerId === e.pointerId && fn(m), { signal: abort.signal });
+    const stop = () => {
+      abort.abort();
+      this.drag = null;
+      this.#mark(null);
+    };
+
+    on('pointermove', (m) => {
+      if (!drag.moved && Math.hypot(m.clientX - start.x, m.clientY - start.y) < 6) return;
+      if (!drag.moved) this.#mark(fixed);
+      drag.moved = true;
+      const p = this.#local(m.clientX, m.clientY);
+      drag.target = null;
+      let best = SNAP;
+      for (const [k, q] of Object.entries(this.points)) {
+        const dist = Math.hypot(q.x - p.x, q.y - p.y);
+        if (dist < best && this.jacks[k].classList.contains('fits')) [best, drag.target] = [dist, k];
+      }
+      drag.at = drag.target ? this.points[drag.target] : p;
+    });
+    on('pointerup', (m) => {
+      stop();
+      if (!drag.moved) return pulledFrom ? undefined : this.#press(key);
+      const over = drag.target ?? document.elementFromPoint(m.clientX, m.clientY)?.closest('.jack')?.dataset.key;
+      if (over === key) return;
+      if (over && over !== fixed) {
+        if (this.#connect(fixed, over) && pulledFrom) this.engine.disconnect(key);
+      } else if (pulledFrom) this.engine.disconnect(key);
+    });
+    on('pointercancel', stop);
+  }
+
+  /* ---------- every frame ---------- */
+
+  tick(dt, level) {
+    const { engine, points } = this;
+    if (!points) return;
+    for (const [to, c] of this.cables) {
+      const a = points[c.from];
+      const b = points[to];
+      c.g.style.display = a && b && this.drag?.hides !== to ? '' : 'none';
+      if (!a || !b) continue;
+      if (Math.abs(1 - c.stretch) > 0.001 || Math.abs(c.speed) > 0.001) {
+        c.speed += ((1 - c.stretch) * 180 - c.speed * 9) * dt;
+        c.stretch += c.speed * dt;
+      }
+      const d = this.#curve(a, b, this.#sag(a, b) * c.stretch);
+      for (const p of c.paths) p.setAttribute('d', d);
+      const live = c.from === 'keys.pitch' ? +engine.gateOpen : Math.abs(engine.outputLevel(c.from));
+      c.paths[2].style.opacity = live.toFixed(2);
+    }
+    const { drag, ghost } = this;
+    const from = drag?.moved && points[drag.fixed];
+    this.loosePath.setAttribute('d', from ? this.#curve(from, drag.at, this.#sag(from, drag.at)) : '');
+    if (from) {
+      const signal = jackSpec(drag.fixed).dir === 'out' && engine.trace(drag.fixed).signal;
+      this.loosePath.style.stroke = signal ? `var(--${signal})` : 'var(--idle)';
+    }
+    const g = ghost && !drag?.moved && points[ghost.from] && points[ghost.to];
+    this.ghostPath.setAttribute('d', g ? this.#curve(points[ghost.from], g, this.#sag(points[ghost.from], g)) : '');
+
+    const hz = engine.oscHz();
+    this.pitchReadout.textContent = `${hz.toFixed(1)} Hz · ${hzToNoteName(hz)}`;
+    this.keyVolts.textContent = `${engine.volts < 0 ? '−' : ''}${Math.abs(engine.volts).toFixed(2)} V`;
+    this.gateLamp.textContent = engine.gateOpen ? 'ON' : 'off';
+    this.gateLamp.classList.toggle('on', engine.gateOpen);
+    this.cone.style.setProperty('--push', reducedMotion.matches ? 0 : Math.min(1, level * 1.6));
+
+    const step = engine.seqStep();
+    if (step !== this.step) {
+      this.step = step;
+      for (let i = 0; i < 8; i++) this.controls[`seq.s${i + 1}`].el.classList.toggle('now', i === step);
+    }
+
+    for (const [id, canvas] of Object.entries(this.screens)) {
+      if (this.modules[id].hidden || !canvas.clientWidth) continue;
+      if (id === 'vcf') this.#drawFilter(canvas);
+      else if (id === 'lfo') this.#drawLfo(canvas);
+      else if (id === 'clock') this.#drawClock(canvas);
+      else if (id === 'ring') this.#drawProduct(canvas);
+      else this.#drawEnvelope(canvas, id);
+    }
+  }
+
+  #drawFilter(canvas) {
+    const { g, w, h: ht } = fitCanvas(canvas);
+    g.clearRect(0, 0, w, ht);
+    const plan = this.engine.filterPlan();
+    const fc = this.engine.cutoffHz();
+    g.beginPath();
+    for (let x = 0; x <= w; x += 2) {
+      const f = 30 * (18000 / 30) ** (x / w);
+      const db = 20 * Math.log10(filterMagnitude(plan, f, fc) + 1e-9);
+      g.lineTo(x, Math.min(ht + 4, ht * 0.36 - (db / 60) * ht));
+    }
+    g.strokeStyle = css('--even');
+    g.lineWidth = 2;
+    g.stroke();
+    g.lineTo(w, ht + 4);
+    g.lineTo(0, ht + 4);
+    g.globalAlpha = 0.18;
+    g.fillStyle = css('--even');
+    g.fill();
+    g.globalAlpha = 1;
+  }
+
+  // One beat of each output, one above the other, and where we are in it.
+  #drawClock(canvas) {
+    const { g, w, h: ht } = fitCanvas(canvas);
+    const beat = ((this.engine.clockPhase() % 1) + 1) % 1;
+    g.clearRect(0, 0, w, ht);
+    g.strokeStyle = css('--clock-lit');
+    g.lineWidth = 1.75;
+    [1, 2, 4].forEach((n, i) => {
+      const base = (ht / 3) * (i + 1) - 4;
+      const top = base - ht / 3 + 8;
+      g.beginPath();
+      g.moveTo(0, base);
+      for (let k = 0; k < n; k++) {
+        const [x, half] = [(k / n) * w, w / n / 2];
+        g.lineTo(x, base);
+        g.lineTo(x, top);
+        g.lineTo(x + half, top);
+        g.lineTo(x + half, base);
+      }
+      g.lineTo(w, base);
+      g.stroke();
+    });
+    if (!this.engine.running) return;
+    g.fillStyle = '#fff';
+    g.fillRect(beat * w - 1, 0, 2, ht);
+  }
+
+  // The real signals at A, B and the output.
+  #drawProduct(canvas) {
+    const { g, w, h: ht } = fitCanvas(canvas);
+    g.clearRect(0, 0, w, ht);
+    for (const { tap, data } of this.taps) tap.getFloatTimeDomainData(data);
+    const [a] = this.taps;
+    const span = a.data.length / 2;
+    // Start where A swings upward, so a steady sound gives a steady picture.
+    let start = 0;
+    while (start < span && !(a.data[start] <= 0 && a.data[start + 1] > 0)) start++;
+    if (start === span) start = 0;
+    const lane = ht / 3;
+    this.taps.forEach(({ data }, i) => {
+      const mid = lane * (i + 0.5);
+      g.fillStyle = 'rgba(255,255,255,.14)';
+      g.fillRect(12, mid, w, 1);
+      g.beginPath();
+      for (let x = 12; x <= w; x++) g.lineTo(x, mid - Math.max(-1, Math.min(1, data[start + Math.floor(((x - 12) / (w - 12)) * (span - 1))])) * lane * 0.42);
+      g.strokeStyle = ['#ef8576', '#e2bd55', '#fff'][i];
+      g.lineWidth = 1.5;
+      g.stroke();
+      g.font = '700 10px system-ui, sans-serif';
+      g.textAlign = 'left';
+      g.fillStyle = 'rgba(255,255,255,.75)';
+      g.fillText(['A', 'B', '×'][i], 1, mid + 4);
+    });
+  }
+
+  #drawLfo(canvas) {
+    const { g, w, h: ht } = fitCanvas(canvas);
+    const { engine } = this;
+    const { table } = engine.lfo;
+    const random = engine.params['lfo.shape'] === 'random';
+    // With Retrigger on, the picture begins where each note will begin.
+    const begin = random || engine.params['lfo.retrig'] === 'off' ? 0 : engine.params['lfo.phase'] / 360;
+    const shown = random ? 10 : 2; // cycles across the screen
+    const at = engine.lfoPhase() - begin;
+    const lap = Math.floor(at / shown) * shown + begin;
+    const y = (v) => ht / 2 - v * (ht / 2 - 7);
+    g.clearRect(0, 0, w, ht);
+    g.fillStyle = 'rgba(255,255,255,.14)';
+    g.fillRect(0, ht / 2, w, 1);
+    g.beginPath();
+    for (let x = 0; x <= w; x += 0.5) g.lineTo(x, y(lfoAt(table, lap + (x / w) * shown)));
+    g.strokeStyle = waveColour(engine.params['lfo.shape']);
+    g.lineWidth = 2;
+    g.lineJoin = 'round';
+    g.stroke();
+    g.fillStyle = '#fff';
+    g.beginPath();
+    g.arc(((((at % shown) + shown) % shown) / shown) * w, y(engine.lfoValue()), 4.5, 0, 7);
+    g.fill();
+  }
+
+  #drawEnvelope(canvas, id) {
+    const { g, w, h: ht } = fitCanvas(canvas);
+    g.clearRect(0, 0, w, ht);
+    const st = this.engine.stages(id);
+    // Square-root widths keep a 5 ms attack visible beside a 4 s release.
+    const parts = [['delay', st.delay], ['a', st.attack], ['h', st.hold], ['d', st.decay], ['s', st.oneShot ? 0 : 0.25], ['r', st.release]]
+      .map(([stage, secs]) => ({ stage, letter: stage[0].toUpperCase(), secs, size: secs ? Math.sqrt(secs) + 0.12 : 0 }));
+    const total = parts.reduce((s, p) => s + p.size, 0);
+    const pad = 6;
+    let x = pad;
+    for (const p of parts) {
+      p.x = x;
+      p.w = (p.size / total) * (w - pad * 2);
+      x += p.w;
+    }
+    const y = (v) => ht - 14 - v * (ht - 22);
+    const level = [() => 0, (t) => t, () => 1,
+      (t) => st.sustain + (1 - st.sustain) * Math.exp(-4.6 * t), () => st.sustain, (t) => st.sustain * Math.exp(-4.6 * t)];
+
+    // Each stage in the colour of its own knob.
+    g.lineWidth = 2;
+    g.lineCap = 'round';
+    parts.forEach((p, i) => {
+      if (!p.w) return;
+      g.beginPath();
+      for (let k = 0; k <= 16; k++) g.lineTo(p.x + (p.w * k) / 16, y(level[i](k / 16)));
+      g.strokeStyle = css(`--stage-${p.stage}`);
+      g.stroke();
+    });
+
+    g.font = '600 10px system-ui, sans-serif';
+    g.textAlign = 'center';
+    for (const p of parts) {
+      if (!p.w) continue;
+      g.fillStyle = 'rgba(255,255,255,.12)';
+      g.fillRect(p.x, 4, 1, ht - 16);
+      g.fillStyle = css(`--stage-${p.stage}`);
+      if (p.w > 8) g.fillText(p.letter, p.x + p.w / 2, ht - 3);
+    }
+
+    // The travelling dot: where this envelope is right now.
+    const e = this.engine.envs[id];
+    let t = this.engine.now - e.t0;
+    const v = this.engine.envLevel(id);
+    let at = null;
+    if (e.open) {
+      at = parts[4].x + parts[4].w;
+      for (const i of [0, 1, 2, 3]) {
+        if (t < parts[i].secs) {
+          at = parts[i].x + (parts[i].w * t) / parts[i].secs;
+          break;
+        }
+        t -= parts[i].secs;
+      }
+      if (at === parts[4].x + parts[4].w && !st.oneShot) at = parts[4].x + parts[4].w * Math.min(1, t);
+      if (st.oneShot && v < 0.004) at = null;
+    } else if (v > 0.004) at = parts[5].x + parts[5].w * Math.min(1, t / st.release);
+    if (at !== null) {
+      g.fillStyle = '#fff';
+      g.beginPath();
+      g.arc(at, y(v), 4.5, 0, 7);
+      g.fill();
+    }
+  }
+}
