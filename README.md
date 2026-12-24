@@ -27,7 +27,7 @@ docker run -d --name first-patch --restart unless-stopped -p 8080:80 -v "$PWD/pu
 ## Test it
 
 ```bash
-node --test test/
+node --test test/*.test.mjs
 ```
 
 This covers the maths: tuning, wave harmonics, filter slopes, envelopes, LFO shapes, echoes, reverbs, distortion, bit reduction, clocks and MIDI messages.
