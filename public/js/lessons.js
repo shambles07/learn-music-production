@@ -136,7 +136,7 @@ export const LESSONS = [
     rack: { modules: NO_FILTER, hide: ['env.shape'], cables: GATED, params: { 'env.shape': 'ADSR', 'env.a': 0.01, 'env.d': 0.3, 'env.s': 0.6, 'env.r': 0.25 } },
     body: `
       <p>A gate snaps between on and off, so every note is a plain block of sound. Real notes have a <b>shape</b>: a piano strikes and fades, a violin swells.</p>
-      <p>An <b>envelope generator</b> draws that shape. The gate tells it when to start and when to finish. The classic four stages are:</p>
+      <p>An <b>envelope generator</b> draws that shape. The gate tells it when to start and when to finish. The classic four stages are Attack, Decay, Sustain and Release, or <b>ADSR</b> for short:</p>
       <ul>
         <li><b data-stage="a">Attack</b>: time to rise to full</li>
         <li><b data-stage="d">Decay</b>: time to fall to the sustain level</li>
@@ -155,12 +155,12 @@ export const LESSONS = [
     id: 'shapes2', part: 'Shape', title: 'More envelope shapes',
     rack: { modules: NO_FILTER, cables: ENVELOPED, params: { 'env.shape': 'ADSR', 'env.a': 0.02, 'env.d': 0.25, 'env.s': 0.3, 'env.r': 0.3 } },
     body: `
-      <p>Your envelope has grown a row of buttons. They choose its <b>shape</b>. ADSR is only the most popular one, and others add or drop stages:</p>
-      <ul>
-        <li><b>AD</b>: rises and falls once, however long you hold. For drums and plucks.</li>
-        <li><b>AR</b>: rises, stays at full, then falls. For organs and simple pads.</li>
-        <li><b>AHDSR</b>: adds <b data-stage="h">Hold</b>, a pause at the peak before the decay. It gives a note extra punch.</li>
-        <li><b>DAHDSR</b>: adds <b data-stage="delay">Delay</b> too, a wait before anything starts. Useful when a second envelope should arrive late.</li>
+      <p>Your envelope has grown a row of buttons. They choose its <b>shape</b>. The letters are the first letters of the stages, in the order they happen. Yours was <b>ADSR</b>: Attack, Decay, Sustain, Release. Others add or drop stages:</p>
+      <ul class="shapes">
+        <li><b>AD</b> <span><b data-stage="a">Attack</b> <b data-stage="d">Decay</b></span> Rises and falls once, however long you hold. For drums and plucks.</li>
+        <li><b>AR</b> <span><b data-stage="a">Attack</b> <b data-stage="r">Release</b></span> Rises, stays at full, then falls. For organs and simple pads.</li>
+        <li><b>AHDSR</b> <span><b data-stage="a">Attack</b> <b data-stage="h">Hold</b> <b data-stage="d">Decay</b> <b data-stage="s">Sustain</b> <b data-stage="r">Release</b></span> Adds Hold, a pause at the peak before the decay. It gives a note extra punch.</li>
+        <li><b>DAHDSR</b> <span><b data-stage="delay">Delay</b> <b data-stage="a">Attack</b> <b data-stage="h">Hold</b> <b data-stage="d">Decay</b> <b data-stage="s">Sustain</b> <b data-stage="r">Release</b></span> Adds Delay too, a wait before anything starts. Useful when a second envelope should arrive late.</li>
       </ul>
       <p>Some synths go further, with as many stages as you like. They are all the same idea: a list of levels, and the time taken to travel between them.</p>`,
     tasks: [
@@ -180,24 +180,34 @@ export const LESSONS = [
         <li><b>High pass</b> keeps what is above. Thinner, lighter.</li>
         <li><b>Band pass</b> keeps a slice in the middle. Like a telephone.</li>
       </ul>
-      <p class="fact">The dashed line on the Harmonics screen is the filter. Bars under the falling part of the line get shorter. Use the <b>Hold</b> button by the keys to keep a note going while you turn knobs.</p>`,
+      <p>The filter’s own screen shows it at work. <b>Dim bars</b> are the harmonics the oscillator sends in. <b>Bright bars</b> are what gets through.</p>
+      <p>You can also have the Cutoff knob turned for you. Send an envelope into <b>Env</b>, and <b>Env amt</b> decides how many octaves it pushes the cutoff, and which way:</p>
+      <ul>
+        <li><b>Above zero</b> pushes the cutoff up. More of the original sound gets out, then the filter closes again.</li>
+        <li><b>Below zero</b> pushes it down, so each note loses its top instead.</li>
+      </ul>
+      <p>The arrow on the screen and the green ring around Cutoff show how far it can go. The white dot is where the cutoff is right now.</p>
+      <p class="fact">The dashed line on the Harmonics screen is the filter too. Bars under the falling part of the line get shorter. Use the <b>Hold</b> button by the keys to keep a note going while you turn knobs.</p>`,
     tasks: [
       cable('vco.out', 'vcf.in', 'Send the oscillator into the filter', 'Drag to the filter’s In'),
       cable('vcf.out', 'vca.in', 'Send the filter into the amplifier', 'And on to the amplifier'),
       { text: 'Hold a note and turn Cutoff below 400 Hz', at: 'vcf.cutoff', coach: 'Hold a key and drag this down', done: (s) => s.has('vcf.out', 'vca.in') && s.has('vco.out', 'vcf.in') && s.playing && s.p('vcf.cutoff') < 400 },
       { text: 'Play through High pass and Band pass', at: 'vcf.mode', coach: 'Switch the mode, then sweep the cutoff again', done: (s) => s.seen('mode:highpass') && s.seen('mode:bandpass') },
+      cable('env.out', 'vcf.env', 'Patch the envelope into the filter’s Env as well', 'One output can feed two inputs'),
+      { text: 'Back on Low pass with Cutoff under 400 Hz, turn Env amt above +3 octaves and play', at: 'vcf.amt', coach: 'Watch the arrow grow, then play', onNote: true, done: (s) => s.has('env.out', 'vcf.env') && s.p('vcf.mode') === 'lowpass' && s.p('vcf.cutoff') < 400 && s.p('vcf.amt') > 3 },
+      { text: 'Now push the other way: Cutoff above 2 kHz, Env amt below −2 octaves', at: 'vcf.amt', coach: 'Turn it below zero. The arrow turns round', onNote: true, done: (s) => s.has('env.out', 'vcf.env') && s.p('vcf.cutoff') > 2000 && s.p('vcf.amt') < -2 },
     ],
   },
   {
     id: 'resonance', part: 'Subtract', title: 'Slope and resonance',
-    rack: { modules: ONE_ENV, cables: FILTERED, params: { 'vco.wave': 'sawtooth', 'vcf.mode': 'lowpass', 'vcf.slope': 24, 'vcf.cutoff': 800, 'vcf.res': 0, 'vcf.amt': 0, 'env.shape': 'ADSR', 'env.a': 0.01, 'env.s': 0.8 } },
+    rack: { modules: ONE_ENV, cables: [...FILTERED, ['env.out', 'vcf.env']], params: { 'vco.wave': 'sawtooth', 'vcf.mode': 'lowpass', 'vcf.slope': 24, 'vcf.cutoff': 800, 'vcf.res': 0, 'vcf.amt': 0, 'env.shape': 'ADSR', 'env.a': 0.01, 'env.s': 0.8 } },
     body: `
       <p>A filter is a slope, not a wall. The <b>slope</b> says how steeply sound falls away past the cutoff, in decibels per octave.</p>
       <p>At <b>6 dB</b> per octave the change is gentle. At <b>24 dB</b> it is steep, and high harmonics vanish quickly. Every 6 dB takes one more filter stage, called a <b>pole</b>.</p>
       <p><b>Resonance</b> boosts the harmonics right at the cutoff. Sweep a resonant filter and you hear it pick out harmonics one after another, climbing the harmonic series you met earlier.</p>
       <p class="fact">In low and high pass, a 6 dB filter ignores Resonance. One pole is not enough to ring.</p>`,
     tasks: [
-      { text: 'Hold a note and compare all four slopes', at: 'vcf.slope', coach: 'Watch the dashed line tilt', done: (s) => s.count('slope:') >= 4 },
+      { text: 'Hold a note and compare all four slopes', at: 'vcf.slope', coach: 'Watch the filter’s screen tilt', done: (s) => s.count('slope:') >= 4 },
       { text: 'Go back to 24 and turn Resonance above 60%', at: 'vcf.res', coach: 'Turn this up', done: (s) => s.playing && s.p('vcf.slope') === 24 && s.p('vcf.res') > 0.6 },
       { text: 'Hold a note and sweep Cutoff slowly from under 300 Hz to over 3 kHz', at: 'vcf.cutoff', coach: 'All the way down, then slowly up', done: (s) => s.seen('swept') },
     ],
@@ -215,13 +225,33 @@ export const LESSONS = [
         <li>The <b>amp envelope</b> shapes the loudness.</li>
         <li>The <b>filter envelope</b> shapes the brightness.</li>
       </ol>
-      <p><b>Env amt</b> sets how many octaves the envelope pushes the cutoff. Watch the dashed line jump and fall as you play.</p>`,
+      <p><b>Env amt</b> sets how many octaves the envelope pushes the cutoff. On the filter’s screen, the dashed line is where the push ends. Watch the solid line jump towards it and fall back, letting harmonics out and taking them away again.</p>`,
     tasks: [
       cable('keys.gate', 'fenv.gate', 'Patch Gate CV into the filter envelope', 'The same gate, a second envelope'),
       cable('fenv.out', 'vcf.env', 'Patch the filter envelope into the filter’s Env', 'Drag to Env'),
       { text: 'Turn Env amt above +3 octaves and play', at: 'vcf.amt', coach: 'Turn this up, then play', onNote: true, done: (s) => s.has('fenv.out', 'vcf.env') && s.has('keys.gate', 'fenv.gate') && s.p('vcf.amt') > 3 },
       { text: 'Carve a "pew": filter Decay under 200 ms and Sustain under 5%', at: 'fenv.d', coach: 'Shorter Decay, no Sustain, then play', onNote: true, done: (s) => s.p('vcf.amt') > 3 && s.p('fenv.d') < 0.2 && s.p('fenv.s') < 0.05 },
       { text: 'Make it bloom: filter Attack over 400 ms, then hold a note', at: 'fenv.a', coach: 'A slow Attack opens the filter gradually', onNote: true, done: (s) => s.p('vcf.amt') > 1 && s.p('fenv.a') > 0.4 },
+    ],
+  },
+  {
+    id: 'keytrack', part: 'Subtract', title: 'Key tracking',
+    rack: { modules: [...ONE_ENV, 'keytrack'], cables: FILTERED, params: { 'vco.wave': 'sawtooth', 'vco.tune': 130.813, 'vcf.mode': 'lowpass', 'vcf.slope': 24, 'vcf.cutoff': 400, 'vcf.res': 0.2, 'vcf.amt': 0, 'vcf.track': 0, 'env.shape': 'ADSR', 'env.a': 0.01, 'env.d': 0.3, 'env.s': 0.85, 'env.r': 0.25 } },
+    body: `
+      <p>Play a low note, then a high one. The high one sounds duller, and quieter too. The cutoff stayed where it was while the note climbed towards it, so fewer harmonics fit underneath.</p>
+      <p><b>Key tracking</b> fixes that by moving the cutoff with the keys. The keyboard already sends the voltage we need: <b>Pitch CV</b>. Patch it into the filter’s <b>Key</b> input, and <b>Key track</b> sets how closely the cutoff follows.</p>
+      <ul>
+        <li><b>+100%</b>: exactly as far as the pitch. Go up an octave and the cutoff doubles too, so every note keeps the same harmonics.</li>
+        <li><b>0%</b>: the keys are ignored.</li>
+        <li><b>−100%</b>: exactly backwards. High notes lower the cutoff and low notes raise it.</li>
+      </ul>
+      <p>Watch the filter’s screen. At +100% the bars and the curve slide along together.</p>
+      <p class="fact">Pitch CV is 0 volts at C3, so C3 leaves the cutoff right where the knob is. Many real instruments sit somewhere between 0% and 100%.</p>`,
+    tasks: [
+      { text: 'Play two keys an octave apart and compare how bright they are', at: 'kbd', coach: 'Try A, then K', done: (s) => s.octave() },
+      cable('keys.pitch', 'vcf.key', 'Patch Pitch CV into the filter’s Key input as well', 'The same voltage, a second job'),
+      { text: 'Turn Key track all the way up to +100% and play low and high', at: 'vcf.track', coach: 'Now every note is equally bright', onNote: true, done: (s) => s.has('keys.pitch', 'vcf.key') && s.p('vcf.track') > 0.97 },
+      { text: 'Turn Key track below −50% and play low and high again', at: 'vcf.track', coach: 'Now the low notes are the bright ones', onNote: true, done: (s) => s.has('keys.pitch', 'vcf.key') && s.p('vcf.track') < -0.5 },
     ],
   },
   {
@@ -241,7 +271,7 @@ export const LESSONS = [
   },
   {
     id: 'play', part: 'Play', title: 'Your synth',
-    rack: { modules: [...ALL, 'wheels'], cables: FULL, params: {} },
+    rack: { modules: [...ALL, 'wheels', 'keytrack'], cables: FULL, params: { 'vcf.track': 0 } },
     recipes: true,
     body: `
       <p>You built a complete subtractive synthesizer. Nearly every analog synth follows this path:</p>

@@ -198,4 +198,23 @@ export const MIDI_LESSONS = [
       { text: 'Play along on top, and bend a note', at: 'wheel.bend', coach: 'Hold a key and push the wheel', done: (s) => s.seen('bent') },
     ],
   },
+  {
+    id: 'yours', part: 'Your turn', title: 'Plug in your own controller',
+    midi: { panel: 'yours', listen: Array.from({ length: 16 }, (_, i) => i + 1), sounds: { 10: 3 }, wheels: true },
+    body: `
+      <p>Everything so far used the keys on this page. A real <b>MIDI controller</b> sends the same messages, and your browser can read them.</p>
+      <ol>
+        <li>Plug the controller into your computer with a USB cable, and switch it on.</li>
+        <li>Press <b>Connect a controller</b>. Your browser asks for permission, because a website may not listen to your devices without it.</li>
+        <li>Play. Every byte in the monitor now comes from your own hands.</li>
+      </ol>
+      <p>Look for things the computer keys could never do. <b>Velocity</b> changes with every note. Knobs and sliders send a <b>Control Change</b>, and the monitor shows you which number each one uses. Pads often play on <b>channel</b> 10, which is where the drums are here.</p>
+      <p>It works in the other courses and in the Lab too. There, open <b>Settings</b> (the sliders at the top) and choose <b>Link a knob</b> to give a knob on your controller a job. That is <b>MIDI learn</b>, for real.</p>
+      <p class="fact">No sound from an old synth with a five-pin plug? It needs a <b>USB MIDI interface</b> in between. And no controller at all is fine: skip this one, or come back later.</p>`,
+    tasks: [
+      { text: 'Connect a controller', at: 'midi.connect', coach: 'Your browser will ask first', done: (s) => s.connected() },
+      { text: 'Play one note softly and one hard, and compare the third byte', at: 'midi.bytes', coach: 'Velocity, from your own fingers', done: (s) => s.seen('soft') && s.seen('hard') },
+      { text: 'Move a knob, a slider or a wheel, and find its number', at: 'midi.log', coach: 'Turn anything on your controller', done: (s) => s.seen('moved') },
+    ],
+  },
 ];

@@ -11,11 +11,14 @@ const desktop = matchMedia('(min-width: 921px)');
 
 const DEFAULTS = {
   order: IDS, hidden: [], layout: 'row',         // row: side by side. stack: one on top, the rest below
+  solo: null,                                    // the screen that fills the space of all three
   share: { wave: 1, spectrum: 1, spectrogram: 1 }, // relative widths
   top: 0.5,                                      // how much of the height the top screen gets
   lesson: null, height: { row: null, stack: null }, // pixels; null means "let the stylesheet decide"
   pinned: false,
   keys: { count: 17, height: null },             // how many keys are drawn, and how tall
+  intro: 'first', introSeen: false,              // the opening screen: 'first' visit, 'always' or 'off'
+  midi: false, midiAsked: false,                 // use a MIDI controller; have we offered to?
   rack: { sides: {}, places: {} },               // which edge a module's jacks are on; where modules were dragged
 };
 export const KEY_COUNTS = [17, 25, 37, 49, 61];
@@ -27,15 +30,18 @@ function load() {
   try { saved = JSON.parse(localStorage.getItem(STORE)) ?? {}; } catch { /* unreadable or blocked: use defaults */ }
   const size = (v) => (Number.isFinite(v) && v > 0 ? v : null);
   const order = Array.isArray(saved.order) && [...saved.order].sort().join() === [...IDS].sort().join() ? saved.order : IDS;
+  const hidden = Array.isArray(saved.hidden) ? saved.hidden.filter((id) => IDS.includes(id)) : [];
   return {
-    ...DEFAULTS, order,
-    hidden: Array.isArray(saved.hidden) ? saved.hidden.filter((id) => IDS.includes(id)) : [],
+    ...DEFAULTS, order, hidden,
+    solo: IDS.includes(saved.solo) && !hidden.includes(saved.solo) ? saved.solo : null,
     layout: saved.layout === 'stack' ? 'stack' : 'row',
     share: Object.fromEntries(IDS.map((id) => [id, size(saved.share?.[id]) ?? 1])),
     top: Math.min(0.8, Math.max(0.2, size(saved.top) ?? 0.5)),
     lesson: size(saved.lesson),
     height: { row: size(saved.height?.row), stack: size(saved.height?.stack) },
     pinned: saved.pinned === true,
+    intro: ['first', 'always', 'off'].includes(saved.intro) ? saved.intro : 'first', introSeen: saved.introSeen === true,
+    midi: saved.midi === true, midiAsked: saved.midiAsked === true,
     keys: { count: KEY_COUNTS.includes(saved.keys?.count) ? saved.keys.count : 17, height: size(saved.keys?.height) },
     rack: {
       sides: Object.fromEntries(Object.entries(saved.rack?.sides ?? {}).filter(([, s]) => SIDES.includes(s))),
@@ -101,8 +107,12 @@ const clamp = (v, low, high) => Math.min(Math.max(low, high), Math.max(low, v));
 
 /* ---------- screens ---------- */
 
+const GROW = 'M12 3H17V8M17 3L11.5 8.5M8 17H3V12M3 17L8.5 11.5';
+const SHRINK = 'M11.5 3.5V8.5H16.5M17 3L11.5 8.5M8.5 16.5V11.5H3.5M3 17L8.5 11.5';
 const figures = {};
-const shown = () => view.order.filter((id) => !view.hidden.includes(id));
+// Every screen's canvas, including those switched off: they are not in the page, so the page cannot find them.
+export const screens = () => Object.fromEntries(IDS.map((id) => [id, figures[id].querySelector('canvas')]));
+const shown = () => (view.solo ? [view.solo] : view.order.filter((id) => !view.hidden.includes(id)));
 
 // Between two screens that sit side by side.
 function columnSplit(a, b) {
@@ -152,10 +162,19 @@ function showScreens() {
     parts.push(figures[id]);
   });
   box.replaceChildren(...parts);
-  box.dataset.layout = ids.length > 1 ? view.layout : 'row';
+  box.dataset.layout = ids.length > 1 || view.solo ? view.layout : 'row'; // a maximized screen keeps the height the three had
+  box.classList.toggle('solo', !!view.solo);
   box.dataset.n = ids.length;
   box.hidden = $('#split-screens').hidden = !ids.length;
   for (const b of document.querySelectorAll('#screens [data-screen]')) b.setAttribute('aria-pressed', ids.includes(b.dataset.screen));
+  for (const id of ids) {
+    const button = figures[id].querySelector('button');
+    button.hidden = ids.length < 2 && !view.solo; // already as big as it gets
+    button.querySelector('path').setAttribute('d', view.solo ? SHRINK : GROW);
+    button.setAttribute('aria-label', view.solo ? 'Show the other screens again' : `Maximize ${NAMES[id]}`);
+    button.dataset.tipTitle = view.solo ? 'Restore' : 'Maximize';
+    button.dataset.tip = view.solo ? 'Brings the other screens back. Double-clicking the screen does the same.' : 'Fills the space of all the screens with this one. Double-clicking the screen does the same.';
+  }
   $('#layout').disabled = ids.length < 2;
   $('#layout').setAttribute('aria-pressed', view.layout === 'stack');
   sizeScreens();
@@ -165,9 +184,14 @@ function change(fn) {
   showScreens();
   saveView();
 }
+// While one screen is maximized, the buttons choose which one. Choosing it again brings the others back.
 export const toggleScreen = (id) => change(() => {
-  view.hidden = view.hidden.includes(id) ? view.hidden.filter((x) => x !== id) : [...view.hidden, id];
+  if (view.solo) {
+    view.solo = view.solo === id ? null : id;
+    view.hidden = view.hidden.filter((x) => x !== id);
+  } else view.hidden = view.hidden.includes(id) ? view.hidden.filter((x) => x !== id) : [...view.hidden, id];
 });
+const toggleSolo = (id) => (view.solo || shown().length > 1) && change(() => { view.solo = view.solo ? null : id; });
 export const toggleLayout = () => shown().length > 1 && change(() => { view.layout = view.layout === 'row' ? 'stack' : 'row'; });
 
 function swap(a, b) {
@@ -258,6 +282,13 @@ export function initView() {
   for (const id of IDS) {
     figures[id] = $(`#${id}`).closest('figure');
     draggable(id, figures[id]);
+    figures[id].addEventListener('dblclick', () => toggleSolo(id));
+    const button = figures[id].querySelector('button');
+    for (const type of ['pointerdown', 'dblclick']) button.addEventListener(type, (e) => e.stopPropagation()); // not a drag, and already clicked twice
+    button.addEventListener('click', () => {
+      toggleSolo(id);
+      button.focus({ preventScroll: true }); // it was taken out of the page and put back
+    });
   }
 
   const main = $('main');

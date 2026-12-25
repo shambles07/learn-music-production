@@ -1,4 +1,4 @@
-// The frame every page shares: header, lesson panel, screens, keyboard and welcome dialog.
+// The frame every page shares: header, lesson panel, screens, keyboard, settings and opening screen.
 
 import { h } from './ui.js';
 import { initView } from './view.js';
@@ -10,11 +10,14 @@ export const PAGES = [
   { id: 'modular', href: 'modular.html', name: 'Modular' },
   { id: 'fx', href: 'effects.html', name: 'Effects' },
   { id: 'midi', href: 'midi.html', name: 'MIDI' },
+  { id: 'lab', href: 'lab.html', name: 'Lab' },
 ];
 
+const icon = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`;
 const screen = (id, name, note, tip, label) => `
   <figure>
     <figcaption tabindex="0" data-tip-title="${name}" data-tip="${tip}"><b>${name}</b> <span>${note}</span></figcaption>
+    <button type="button" class="grow">${icon('')}</button>
     <div class="glass"><canvas id="${id}" class="screen" role="img" aria-label="${label}"></canvas>
     ${id === 'spectrogram' ? '<span class="tick" style="--at: 0.559">1k</span><span class="tick" style="--at: 0.192">100</span><span class="tick" style="--at: 0.925">10k</span>' : ''}</div>
   </figure>`;
@@ -25,15 +28,14 @@ const SCREENS = [
   screen('spectrogram', 'Spectrogram', 'the history', 'The harmonics over time. Now is on the right edge, low notes are at the bottom, and brighter means louder. Each stripe is one harmonic.', 'Live spectrogram'),
 ];
 
-const icon = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`;
 const screenButton = (id, name) =>
   `<button type="button" data-screen="${id}" aria-label="${name} screen" data-tip-title="${name}" data-tip="Show or hide this screen. Shortcut: Shift+${name[0]}.">${name[0]}</button>`;
 
-// welcome: { title, text, small }   workspaces: the page's own sections, placed above the screens
-export function buildShell({ page, welcome, workspaces }) {
+// workspaces: the page's own sections, placed above the screens
+export function buildShell({ page, workspaces }) {
   document.body.innerHTML = `
     <header id="top">
-      <h1>First Patch</h1>
+      <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 21L15 9V21L27 9V21"/></svg>Learn Synth Lab</h1>
       <nav id="pages" aria-label="Courses">${PAGES.map((p) =>
         `<a href="${p.href}"${p.id === page ? ' aria-current="page"' : ''}>${p.name}</a>`).join('')}</nav>
       <nav id="steps" aria-label="Lessons"></nav>
@@ -43,6 +45,7 @@ export function buildShell({ page, welcome, workspaces }) {
           <button type="button" id="layout" aria-label="One screen on top" data-tip-title="Layout" data-tip="Switch between side by side and one screen on top. You can also drag the screens themselves. Shortcut: Shift+L.">${icon('M3 3H17V9H3ZM3 11.5H9V17H3ZM11.5 11.5H17V17H11.5Z')}</button>
         </div>
         <button type="button" id="theme" aria-label="Dark mode" data-tip-title="Dark mode" data-tip="Switch between light and dark. Shortcut: Shift+D.">${icon('M16 12.5A7 7 0 0 1 7.5 4A7 7 0 1 0 16 12.5Z')}</button>
+        <button type="button" id="settings-button" aria-label="Settings" popovertarget="settings" data-tip-title="Settings" data-tip="MIDI controller, opening screen, and starting a course over.">${icon('M3 5.5H9M13 5.5H17M3 10H5M9 10H17M3 14.5H11M15 14.5H17M9 5.5A2 2 0 1 0 13 5.5A2 2 0 1 0 9 5.5M5 10A2 2 0 1 0 9 10A2 2 0 1 0 5 10M11 14.5A2 2 0 1 0 15 14.5A2 2 0 1 0 11 14.5')}</button>
         <button type="button" id="shortcuts-button" aria-label="Keyboard shortcuts" aria-controls="shortcuts">${icon('M2 5H18V15H2ZM5 8H6M8 8H9M11 8H12M14 8H15M5 10.2H6M8 10.2H9M11 10.2H12M14 10.2H15M6.5 12.6H13.5')}</button>
       </div>
       <div class="volume">
@@ -61,8 +64,8 @@ export function buildShell({ page, welcome, workspaces }) {
           <div class="options wide"></div>
           <p id="why" aria-live="polite"></p>
         </div>
-        <h3>Try it</h3>
-        <ol id="tasks"></ol>
+        <section id="try"><h3>Try it <span id="tally"></span></h3>
+        <ol id="tasks"></ol></section>
         <div class="pager"><button type="button" id="prev">Back</button><button type="button" id="next"></button></div>
       </article>
       <div id="stage">
@@ -79,12 +82,12 @@ export function buildShell({ page, welcome, workspaces }) {
       <aside id="shortcuts" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><p id="shortcuts-note"></p></aside>
     </main>
     <div id="coach" aria-hidden="true"></div>
+    <div id="settings" popover aria-label="Settings"></div>
     <dialog id="welcome" aria-labelledby="hello">
-      <svg viewBox="0 0 400 90" aria-hidden="true"><path class="w1" d="M10 45C35 -10 60 -10 85 45S135 100 160 45"/><path class="w2" d="M160 45C205 105 240 105 285 45"/><path class="w3" d="M285 45L330 12V78L375 12V45"/></svg>
-      <h2 id="hello">${welcome.title}</h2>
-      <p>${welcome.text}</p>
-      <p class="small">${welcome.small}</p>
-      <div class="actions"><button type="button" id="start" autofocus></button><button type="button" id="restart" hidden>Start over</button></div>
+      <canvas aria-hidden="true"></canvas>
+      <h2 id="hello">Learn Synth Lab</h2>
+      <p>Drag or swipe to blow it away</p>
+      <button type="button" id="start" autofocus>Start</button>
     </dialog>`;
   document.querySelector('#stage').prepend(...workspaces.map(({ id, label }) => h('section', { id, class: 'workspace', 'aria-label': label, hidden: true })));
   initView();

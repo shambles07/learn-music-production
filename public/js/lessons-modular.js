@@ -5,7 +5,7 @@ import { cable, ENVELOPED, FILTERED, env } from './lessons.js';
 import { CLEAN as PLAIN } from './lessons-lfo.js';
 
 // Every lesson starts from here, so nothing is left over from the lesson before.
-const CLEAN = {
+export const CLEAN = {
   ...PLAIN, 'vco2.wave': 'sine', 'vco2.tune': 220, 'clock.tempo': 120, 'vcf.cutoff': 1500,
   ...Object.fromEntries([0, 3, 7, 12, 10, 7, 3, 5].map((v, i) => [`seq.s${i + 1}`, v])),
 };
@@ -13,6 +13,7 @@ const rack = (modules, cables, params = {}) => ({ modules, cables, params: { ...
 
 const SPEAK = [['vco.out', 'vca.in'], ['vca.out', 'out.in'], ['env.out', 'vca.cv']];
 const SEQUENCED = [...SPEAK, ['seq.pitch', 'vco.voct'], ['seq.gate', 'env.gate']];
+const bends = (s) => s.has('vco2.out', 'atv.in1') && s.has('atv.out1', 'vco.fm');
 const SHORT = env('env', 'ADSR', 0.003, 0.15, 0.5, 0.08);
 
 export const MODULAR_LESSONS = [
@@ -62,7 +63,7 @@ export const MODULAR_LESSONS = [
   },
   {
     id: 'signals', part: 'Signals', title: 'Five kinds of signal',
-    rack: rack(['vco', 'vca', 'out', 'lfo', 'keys', 'clock', 'env'], [], { 'vco.fmamt': 0.3 }),
+    rack: rack(['vco', 'vca', 'out', 'lfo', 'keys', 'clock', 'env'], []),
     body: `
       <p>Inside every cable is the same thing: a voltage that changes over time. What we name it depends on the job it does.</p>
       <ul>
@@ -76,13 +77,13 @@ export const MODULAR_LESSONS = [
       <p class="fact">On real gear a cable’s colour means nothing, because any cable can carry any signal. Many players still pick colours by job, for the same reason we do: you can read the patch at a glance.</p>`,
     tasks: [
       { text: 'Make a patch with three colours in it: audio, gate and V/Oct', at: 'keys.gate', coach: 'Build the patch from the last lesson', done: (s) => ['audio', 'gate', 'pitch'].every((k) => s.kinds().includes(k)) },
-      { text: 'Add a green modulation cable from the LFO', at: 'lfo.out', coach: 'Try Pitch or PWM', done: (s) => s.kinds().includes('cv') && s.fromHas('lfo.out') },
+      { text: 'Add a green modulation cable from the LFO', at: 'lfo.out', coach: 'Try FM or PWM', done: (s) => s.kinds().includes('cv') && s.fromHas('lfo.out') },
       { text: 'Get all five colours on the bench at once', at: 'clock.x2', coach: 'A clock can open an envelope too. Try its Gate', done: (s) => s.kinds().length >= 5 || (s.kinds().includes('clock') && s.kinds().length >= 4) },
     ],
   },
   {
     id: 'rates', part: 'Signals', title: 'Audio rate and control rate',
-    rack: rack(['vco', 'vco2', 'vca', 'out', 'keys', 'env'], ENVELOPED, { 'vco.wave': 'sine', 'vco.tune': 261.626, 'vco2.tune': 5, 'vco.range': 'coarse', 'vco.fmamt': 0.125 }),
+    rack: rack(['vco', 'vco2', 'atv', 'vca', 'out', 'keys', 'env'], ENVELOPED, { 'vco.wave': 'sine', 'vco.tune': 261.626, 'vco2.tune': 5, 'atv.amt1': 0.2 }),
     body: `
       <p>We talk about “sound” and “control” signals as if they were different things. The only real difference is <b>speed</b>.</p>
       <ul>
@@ -93,10 +94,11 @@ export const MODULAR_LESSONS = [
       <p>Something surprising happens when one oscillator bends another at audio rate. You no longer hear the bending. You hear <b>new frequencies</b>, called <b>sidebands</b>, that were in neither wave. This is <b>frequency modulation</b>, or <b>FM</b>.</p>
       <p class="fact">Real inputs are not all quick enough for this. Many modules mark the ones that are, and some digital modules read slow CV only about a thousand times a second.</p>`,
     tasks: [
-      cable('vco2.out', 'vco.fm', 'Patch Oscillator 2 into the first oscillator’s Pitch input', 'An audio output, used as control'),
-      { text: 'Hold a note. At 5 Hz you hear vibrato', at: 'kbd', coach: 'Hold a key, or press Hold', onNote: true, done: (s) => s.has('vco2.out', 'vco.fm') && s.p('vco2.tune') < 15 },
-      { text: 'Raise Oscillator 2’s Tune slowly past 100 Hz. The wobble turns into a new sound', at: 'vco2.tune', coach: 'Up slowly. Listen near 20 Hz', done: (s) => s.playing && s.has('vco2.out', 'vco.fm') && s.p('vco2.tune') > 100 },
-      { text: 'Turn up Bend and watch sidebands fill the Harmonics screen', at: 'vco.fmamt', coach: 'More bend, more sidebands', done: (s) => s.playing && s.p('vco2.tune') > 100 && s.p('vco.fmamt') > 0.4 },
+      cable('vco2.out', 'atv.in1', 'Patch Oscillator 2 into the attenuverter, which is set to 20%', 'An audio output, used as control'),
+      cable('atv.out1', 'vco.fm', 'Patch Out 1 into the first oscillator’s FM input', 'One oscillator moves the other'),
+      { text: 'Hold a note. At 5 Hz you hear vibrato', at: 'kbd', coach: 'Hold a key, or press Hold', onNote: true, done: (s) => bends(s) && s.p('vco2.tune') < 15 },
+      { text: 'Raise Oscillator 2’s Tune slowly past 100 Hz. The wobble turns into a new sound', at: 'vco2.tune', coach: 'Up slowly. Listen near 20 Hz', done: (s) => s.playing && bends(s) && s.p('vco2.tune') > 100 },
+      { text: 'Turn Amount 1 past 70% and watch sidebands fill the Harmonics screen', at: 'atv.amt1', coach: 'More volts, more sidebands', done: (s) => s.playing && bends(s) && s.p('vco2.tune') > 100 && s.p('atv.amt1') > 0.7 },
     ],
   },
   {
@@ -163,7 +165,7 @@ export const MODULAR_LESSONS = [
   },
   {
     id: 'multiply', part: 'Combining signals', title: 'Multiplying signals',
-    rack: rack(['vco', 'ring', 'vca', 'out', 'lfo', 'keys', 'wheels', 'env'], ENVELOPED, { 'vco.fmamt': 0.6, 'lfo.rate': 5.5 }),
+    rack: rack(['vco', 'ring', 'atv', 'vca', 'out', 'lfo', 'keys', 'wheels', 'env'], [...ENVELOPED, ['atv.out1', 'vco.fm']], { 'atv.amt1': 0.05, 'lfo.rate': 5.5 }),
     body: `
       <p>A <b>multiplier</b> takes two signals and, at every moment, multiplies one by the other. Think about what a number does to a signal:</p>
       <ul>
@@ -174,12 +176,13 @@ export const MODULAR_LESSONS = [
       </ul>
       <p>So one signal acts as a <b>volume knob</b> for the other. You have used this all along: an <b>amplifier</b> is a multiplier. Sound × envelope = a shaped note.</p>
       <p>It works on control signals too. An LFO is always moving, and a wheel says how much. <b>LFO × wheel</b> gives vibrato that you fade in by hand, which is how the modulation wheel works on many keyboards.</p>
+      <p>An <b>attenuverter</b> multiplies too, by the number on its knob. Here it turns the full-size result down to 5%, so the wheel fades in a vibrato and not a siren.</p>
       <p class="fact">A normal amplifier ignores negative control voltages. A true multiplier accepts negatives on both sides, so engineers call it <b>four-quadrant</b>.</p>`,
     tasks: [
       cable('lfo.out', 'ring.a', 'Patch the LFO into A', 'The movement'),
       cable('keys.mod', 'ring.b', 'Patch Mod CV into B', 'The amount'),
-      cable('ring.out', 'vco.fm', 'Patch A × B into the oscillator’s Pitch', 'Movement × amount'),
-      { text: 'Hold a note and slowly raise the modulation wheel', at: 'wheel.mod', coach: 'From × 0 up to × 1', done: (s) => s.playing && s.has('ring.out', 'vco.fm') && s.has('keys.mod', 'ring.b') && s.has('lfo.out', 'ring.a') && s.mod() > 0.6 },
+      cable('ring.out', 'atv.in1', 'Patch A × B into the attenuverter, which already goes to FM', 'Movement × amount'),
+      { text: 'Hold a note and slowly raise the modulation wheel', at: 'wheel.mod', coach: 'From × 0 up to × 1', done: (s) => s.playing && s.has('ring.out', 'atv.in1') && s.has('atv.out1', 'vco.fm') && s.has('keys.mod', 'ring.b') && s.has('lfo.out', 'ring.a') && s.mod() > 0.6 },
     ],
   },
   {
@@ -208,7 +211,7 @@ export const MODULAR_LESSONS = [
   },
   {
     id: 'play-modular', part: 'Play', title: 'Patch without a map',
-    rack: rack(['vco', 'vco2', 'ring', 'vcf', 'vca', 'out', 'clock', 'seq', 'lfo', 'keys', 'wheels', 'env'], [...FILTERED]),
+    rack: rack(['vco', 'vco2', 'ring', 'vcf', 'vca', 'out', 'clock', 'seq', 'lfo', 'atv', 'offset', 'keys', 'wheels', 'env'], [...FILTERED]),
     recipes: true,
     body: `
       <p>There is no correct patch. Any output may go to any input that accepts it, and the most interesting sounds often come from a connection nobody planned.</p>
@@ -247,10 +250,10 @@ export const MODULAR_RECIPES = [
   recipe('One LFO, two jobs', 'The pulse LFO is the clock and also moves the filter, so the brightness is always in step.',
     [...VOICE, ...STEPS, ['lfo.out', 'seq.clock'], ['lfo.out', 'vcf.lfo']],
     { 'lfo.shape': 'square', 'lfo.rate': 5, 'lfo.width': 0.35, 'vcf.cutoff': 600, 'vcf.res': 0.45, 'vcf.lfoamt': 1.6, 'vco.wave': 'square', ...env('env', 'ADSR', 0.003, 0.2, 0.6, 0.2) }),
-  recipe('Wheel vibrato', 'LFO × wheel. Play a note and raise the modulation wheel to fade the vibrato in.',
-    [...FILTERED, ['lfo.out', 'ring.a'], ['keys.mod', 'ring.b'], ['ring.out', 'vco.fm']],
-    { 'vco.fmamt': 0.5, 'lfo.rate': 5.6, 'vcf.cutoff': 2200, ...env('env', 'ADSR', 0.04, 0.3, 0.9, 0.35) }),
+  recipe('Wheel vibrato', 'LFO × wheel, then an attenuverter to keep it small. Play a note and raise the modulation wheel to fade the vibrato in.',
+    [...FILTERED, ['lfo.out', 'ring.a'], ['keys.mod', 'ring.b'], ['ring.out', 'atv.in1'], ['atv.out1', 'vco.fm']],
+    { 'atv.amt1': 0.04, 'lfo.rate': 5.6, 'vcf.cutoff': 2200, ...env('env', 'ADSR', 0.04, 0.3, 0.9, 0.35) }),
   recipe('Growl', 'Audio-rate modulation. Oscillator 2 bends the first one 73 times a second, and new frequencies appear.',
     [...FILTERED, ['vco2.out', 'vco.fm']],
-    { 'vco.wave': 'triangle', 'vco.tune': 65.406, 'vco2.tune': 73, 'vco.range': 'coarse', 'vco.fmamt': 0.5, 'vcf.cutoff': 1400, 'vcf.res': 0.3 }),
+    { 'vco.wave': 'triangle', 'vco.tune': 65.406, 'vco2.tune': 73, 'vcf.cutoff': 1400, 'vcf.res': 0.3 }),
 ];

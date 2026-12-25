@@ -3,9 +3,10 @@
 // Only built-in nodes are used, never AudioWorklet: browsers disable AudioWorklet on plain
 // http:// addresses, which is exactly how this app is reached across a home network.
 
-import { MODULES, jackSpec, fmDepth } from './modules.js';
-import { envStages, envOn, envOff, timeConstant, clockHigh, filterPlan, noteToVolts, sumHarmonics, lfoTable, lfoAt } from './dsp.js';
-import { createMaster } from './master.js';
+import { MODULES, EFFECTS, jackSpec } from './modules.js';
+import { envStages, envOn, envOff, timeConstant, clockHigh, filterPlan, noteToVolts, trackShape, sumHarmonics, lfoTable, lfoAt } from './dsp.js';
+import { createMaster, openAudio } from './master.js';
+import { createKit, UNITS } from './fx-units.js';
 
 const linToDb = (q) => 20 * Math.log10(q);
 // Saw and square carry far more energy than sine and triangle at the same height.
@@ -15,10 +16,12 @@ const WAVE_LEVEL = { sine: 0.8, triangle: 0.8, sawtooth: 0.5, square: 0.4 };
 const CLOCKS = ['clock.x1', 'clock.x2', 'clock.x4'];
 const PULSERS = [...CLOCKS, 'lfo.out']; // outputs that go up and down by themselves
 const BEAT = 2048; // samples in the recording of one beat
+const TRACK_VOLTS = 8; // the key tracker's curve covers this many volts either side of its pivot
+const ECHO_MAX = 4; // seconds
 export const BEND_SEMITONES = 2; // how far the pitch wheel reaches, each way
 
 export class Engine extends EventTarget {
-  constructor(ctx = new AudioContext({ latencyHint: 'interactive' })) {
+  constructor(ctx = openAudio()) {
     super();
     this.ctx = ctx;
     this.params = {};
@@ -91,10 +94,15 @@ export class Engine extends EventTarget {
   #alive(input) {
     const from = this.cables.get(input);
     if (!from) return false;
+    const passes = jackSpec(from).from;
+    if (from.startsWith('atv.') && this.params[`atv.offset${from.at(-1)}`] > 0) return true; // an offset needs no input
+    if (passes) return passes.every((k) => this.#alive(k));
     const [id] = from.split('.');
+    if (id === 'sum') return [1, 2, 3].some((n) => this.#alive(`sum.in${n}`));
+    if (this.effects[id]) return this.#alive(`${id}.in`);
     const needs = {
-      keys: null, vca: ['vca.in', 'vca.cv'], vcf: ['vcf.in'], ring: ['ring.a', 'ring.b'], mult: ['mult.in'],
-      env: ['env.gate'], fenv: ['fenv.gate'], seq: ['seq.clock'],
+      keys: null, vca: ['vca.in', 'vca.cv'], vca2: ['vca2.in', 'vca2.cv'], vcf: ['vcf.in'],
+      env: ['env.gate'], fenv: ['fenv.gate'], seq: ['seq.clock'], echo: ['echo.in'],
     };
     return !(id in needs) || !!needs[id]?.every((k) => this.#alive(k)); // oscillators, LFO and clock run by themselves
   }
@@ -114,7 +122,7 @@ export class Engine extends EventTarget {
     this.osc = ctx.createOscillator();
     const cents = this.#gain();
     io['vco.voct'] = this.#gain(1200); // volts -> cents: 1 V = 1 octave
-    io['vco.fm'] = this.#gain(0);
+    io['vco.fm'] = this.#gain(1200); // the same: a second V/Oct input
     io['vco.voct'].connect(cents);
     io['vco.fm'].connect(cents);
     cents.connect(this.osc.detune);
@@ -143,19 +151,64 @@ export class Engine extends EventTarget {
     io['vcf.in'] = this.#gain();
     io['vcf.env'] = this.#gain(0); // 0..1 -> cents, scaled by Env amt
     io['vcf.lfo'] = this.#gain(0);
+    io['vcf.key'] = this.#gain(0);
     this.cutoffCv = this.#gain();
+    io['vcf.key'].connect(this.cutoffCv);
     io['vcf.env'].connect(this.cutoffCv);
     io['vcf.lfo'].connect(this.cutoffCv);
     io['vcf.out'] = this.#gain();
     this.filterNodes = [];
 
-    io['vca.in'] = this.#gain(0); // its gain is moved only by the CV input
-    io['vca.cv'] = this.#gain();
-    io['vca.cv'].connect(io['vca.in'].gain);
-    io['vca.out'] = this.#gain(); // tremolo happens here, after the envelope
-    io['vca.in'].connect(io['vca.out']);
-    io['vca.am'] = this.#gain(0);
-    io['vca.am'].connect(io['vca.out'].gain);
+    for (const id of ['vca', 'vca2']) {
+      io[`${id}.in`] = this.#gain(0); // its gain is moved only by the CV input
+      io[`${id}.cv`] = this.#gain();
+      io[`${id}.out`] = this.#gain(0); // Level
+      io[`${id}.cv`].connect(this.#limit()).connect(io[`${id}.in`].gain);
+      io[`${id}.in`].connect(io[`${id}.out`]);
+    }
+
+    // Attenuverters: a gain that may be negative, then a steady voltage on top.
+    this.scaler = {};
+    this.offset = {};
+    for (const n of [1, 2]) {
+      io[`atv.out${n}`] = this.#gain();
+      (io[`atv.in${n}`] = this.#gain()).connect((this.scaler[n] = this.#gain(0))).connect(io[`atv.out${n}`]);
+      (this.offset[n] = this.#constant(0)).connect(io[`atv.out${n}`]);
+    }
+
+    // Key tracker: measure from the pivot, bend to shape, then scale.
+    io['track.in'] = this.#gain();
+    this.pivot = this.#constant(0);
+    this.trackCurve = ctx.createWaveShaper();
+    const toCurve = this.#gain(1 / TRACK_VOLTS);
+    io['track.in'].connect(toCurve);
+    this.pivot.connect(toCurve);
+    io['track.out'] = this.#gain(0);
+    toCurve.connect(this.trackCurve).connect(io['track.out']);
+
+    // Delay. Its Time input is smoothed a little, so a new note slides the time and does not click.
+    io['echo.in'] = this.#gain();
+    io['echo.out'] = this.#gain();
+    io['echo.cv'] = ctx.createBiquadFilter();
+    io['echo.cv'].frequency.value = 12;
+    io['echo.cv'].Q.value = linToDb(0.5);
+    this.echo = ctx.createDelay(ECHO_MAX);
+    this.echo.delayTime.value = 0;
+    this.echoTime = this.#constant(0.3);
+    this.echoTime.connect(this.#halving(io['echo.cv'].connect(this.#gain(-1200)))).connect(this.echo.delayTime);
+    this.echoFeedback = this.#gain(0);
+    this.echoMix = this.#gain(0);
+    io['echo.in'].connect(io['echo.out']);
+    io['echo.in'].connect(this.echo).connect(this.echoMix).connect(io['echo.out']);
+    this.echo.connect(this.echoFeedback).connect(this.echo);
+
+    io['sum.out'] = this.#gain();
+    this.levels = [1, 2, 3].map((n) => (io[`sum.in${n}`] = this.#gain()).connect(this.#gain(0)));
+    for (const level of this.levels) level.connect(io['sum.out']);
+
+    const kit = createKit(ctx);
+    this.effects = Object.fromEntries(EFFECTS.map((id) => [id, UNITS[id].build(kit)]));
+    for (const [id, unit] of Object.entries(this.effects)) Object.assign(io, { [`${id}.in`]: unit.in, [`${id}.out`]: unit.out });
 
     this.envs = {};
     for (const id of ['env', 'fenv']) {
@@ -195,23 +248,39 @@ export class Engine extends EventTarget {
   // Web Audio has no pulse width control, but a pulse wave is a saw minus a late copy of itself,
   // and the pulse is as wide as the copy is late: delay = width × one period. The period is
   // worked out in the audio thread so the width holds steady while the pitch is modulated.
+  // Width and the PWM input add up. Past 0% or 100% there is no pulse, as on a real oscillator.
   #buildPulse(cents) {
+    this.period = this.#constant(1 / 130);
+    this.width = this.#constant(0.5);
+    this.io['vco.pwm'] = this.#gain();
+    const limit = this.#limit();
+    this.width.connect(limit);
+    this.io['vco.pwm'].connect(limit);
+    const pulseWidth = this.#gain(0);
+    limit.connect(pulseWidth.gain);
+    const late = this.ctx.createDelay(1);
+    late.delayTime.value = 0;
+    this.period.connect(this.#halving(cents)).connect(pulseWidth).connect(late.delayTime);
+    this.lateSaw = this.#gain(0); // -1 for a pulse wave, 0 for every other shape
+    this.osc.connect(late).connect(this.lateSaw).connect(this.io['vco.out']);
+  }
+
+  // Lets 0 to 1 volt through and stops at both ends.
+  #limit() {
+    const limit = this.ctx.createWaveShaper();
+    limit.curve = new Float32Array([0, 0, 1]); // -1..1 in, and flat beyond
+    return limit;
+  }
+
+  // A gain that halves for every 1200 cents that arrive, and doubles for every -1200.
+  #halving(cents) {
     const RANGE = 9600; // cents either side
     const curve = new Float32Array(16385).map((_, i) => 2 ** (((1 - i / 8192) * RANGE) / 1200) - 1);
     const shaper = this.ctx.createWaveShaper();
     shaper.curve = curve;
     const scale = this.#gain(1); // 1 + (2^-octaves - 1): still 1 when nothing is patched in
     cents.connect(this.#gain(1 / RANGE)).connect(shaper).connect(scale.gain);
-
-    this.period = this.#constant(1 / 130);
-    this.pulseWidth = this.#gain(0.5);
-    this.io['vco.pwm'] = this.#gain(0);
-    this.io['vco.pwm'].connect(this.pulseWidth.gain);
-    const late = this.ctx.createDelay(1);
-    late.delayTime.value = 0;
-    this.period.connect(scale).connect(this.pulseWidth).connect(late.delayTime);
-    this.lateSaw = this.#gain(0); // -1 for a pulse wave, 0 for every other shape
-    this.osc.connect(late).connect(this.lateSaw).connect(this.io['vco.out']);
+    return scale;
   }
 
   set(key, value) {
@@ -237,14 +306,13 @@ export class Engine extends EventTarget {
         return this.#glide(io['vco2.out'].gain, WAVE_LEVEL[v], immediate);
       case 'vco2.tune': return this.#glide(this.osc2.frequency, v, immediate);
       case 'clock.tempo': return this.#runClock(this.clockPhase());
-      case 'vco.width':
-      case 'vco.pwmamt':
-        this.#glide(this.pulseWidth.gain, this.params['vco.width'], immediate);
-        return this.#glide(io['vco.pwm'].gain, this.pwmDepth(), immediate);
-      case 'vco.range':
-      case 'vco.fmamt': return this.#glide(io['vco.fm'].gain, this.fmCents(), immediate);
-      case 'vca.amamt': return this.#tuneTremolo(immediate);
-      case 'vca.level': return this.#glide(io['vca.cv'].gain, v, immediate);
+      case 'vco.width': return this.#glide(this.width.offset, v, immediate);
+      case 'atv.amt1': return this.#glide(this.scaler[1].gain, v, immediate);
+      case 'atv.amt2': return this.#glide(this.scaler[2].gain, v, immediate);
+      case 'atv.offset1': return this.#glide(this.offset[1].offset, v, immediate);
+      case 'atv.offset2': return this.#glide(this.offset[2].offset, v, immediate);
+      case 'vca.level': return this.#glide(io['vca.out'].gain, v, immediate);
+      case 'vca2.level': return this.#glide(io['vca2.out'].gain, v, immediate);
       case 'vcf.mode':
       case 'vcf.slope': return this.#buildFilter();
       case 'vcf.cutoff':
@@ -253,12 +321,23 @@ export class Engine extends EventTarget {
       case 'vcf.res': return this.#tuneFilter(immediate);
       case 'vcf.amt': return this.#glide(io['vcf.env'].gain, v * 1200, immediate);
       case 'vcf.lfoamt': return this.#glide(io['vcf.lfo'].gain, v * 1200, immediate);
+      case 'vcf.track': return this.#glide(io['vcf.key'].gain, v * 1200, immediate);
+      case 'track.amount': return this.#glide(io['track.out'].gain, v, immediate);
+      case 'track.pivot': return this.#glide(this.pivot.offset, -noteToVolts(Math.round(v)), immediate);
+      case 'track.shape':
+        this.trackCurve.curve = new Float32Array(4097).map((_, i) => trackShape(v, (i / 2048 - 1) * TRACK_VOLTS));
+        return;
+      case 'echo.time': return this.#glide(this.echoTime.offset, v, immediate);
+      case 'echo.fb': return this.#glide(this.echoFeedback.gain, v, immediate);
+      case 'echo.mix': return this.#glide(this.echoMix.gain, v, immediate);
       case 'lfo.rate':
       case 'lfo.shape':
       case 'lfo.width':
       case 'lfo.slew': return this.#runLfo(this.lfoPhase());
     }
-    const [id] = key.split('.');
+    const [id, name] = key.split('.');
+    if (id === 'sum') return this.#glide(this.levels[name.at(-1) - 1].gain, v, immediate);
+    this.effects[id]?.set(name, v);
     if (this.envs[id] && !immediate) this.#envParamChanged(id);
   }
 
@@ -317,20 +396,6 @@ export class Engine extends EventTarget {
   }
 
   /* ---------- LFO and what it moves ---------- */
-
-  // At 100% the pulse swings as far as it can without vanishing (3% to 97%).
-  pwmDepth() {
-    const w = this.params['vco.width'];
-    return this.params['vco.pwmamt'] * Math.min(w - 0.03, 0.97 - w);
-  }
-  fmCents() { return fmDepth(this.params) * 100; }
-
-  // Full depth takes the level from 100% down to silence and back.
-  #tuneTremolo(immediate = false) {
-    const half = this.cables.has('vca.am') ? this.params['vca.amamt'] / 2 : 0;
-    this.#glide(this.io['vca.out'].gain, 1 - half, immediate);
-    this.#glide(this.io['vca.am'].gain, half, immediate);
-  }
 
   // Position in cycles since the table began. For the random shape one cycle is one step.
   lfoPhase(t = this.now) {
@@ -516,14 +581,15 @@ export class Engine extends EventTarget {
 
   /* ---------- cables ---------- */
 
-  // What an output carries, and where it started. The multiple and the multiplier pass on what
-  // they are given; signal is null while they have nothing.
-  trace(out) {
-    const { signal, from } = jackSpec(out);
+  // What an output carries, and where it started. Some modules pass on what they are given, and their signal
+  // is null while they have nothing. at(input): what arrives there.
+  trace(out, at = (input) => this.cables.has(input) && this.trace(this.cables.get(input))) {
+    const { signal, from, scaled } = jackSpec(out);
     if (signal) return { signal, origin: out };
-    const sources = from.map((k) => this.cables.get(k)).filter(Boolean).map((k) => this.trace(k)).filter((s) => s.signal);
-    if (from.length === 1) return sources[0] ?? { signal: null };
-    return { signal: sources.some((s) => s.signal === 'audio') ? 'audio' : sources.length ? 'cv' : null, origin: out };
+    const sources = from.map(at).filter((s) => s?.signal);
+    if (!sources.length) return { signal: null };
+    if (from.length === 1 && !scaled) return sources[0];
+    return { signal: sources.some((s) => s.signal === 'audio') ? 'audio' : 'cv', origin: out };
   }
   // The colour of a cable is the job it does, so an LFO used as a clock counts as a clock.
   cableSignal(from, to) { return jackSpec(to).clock ? 'clock' : this.trace(from).signal; }
@@ -536,24 +602,24 @@ export class Engine extends EventTarget {
       if (pulse) return 'That input waits for an on/off signal. Try a gate, a clock or an LFO.';
       return 'That is a control voltage, not a sound. You cannot hear it directly, but it can move a knob.';
     }
-    // What goes into a multiple or multiplier comes out again, so check where it would end up.
+    // What goes into a module like the multiple comes out again, so check where it would end up.
     for (const [next, f] of this.cables) {
-      const { from: sources } = jackSpec(f);
-      if (!signal || !sources?.includes(to)) continue;
-      const passed = sources.length === 1 ? { signal, origin }
-        : { signal: signal === 'audio' || sources.some((k) => k !== to && this.cables.has(k) && this.trace(this.cables.get(k)).signal === 'audio') ? 'audio' : 'cv', origin: f };
-      const no = this.refusal(f, next, passed);
+      if (!signal || !jackSpec(f).from?.includes(to)) continue;
+      const arriving = (input) => (input === to ? { signal, origin } : this.cables.has(input) && this.trace(this.cables.get(input)));
+      const no = this.refusal(f, next, this.trace(f, arriving));
       if (no) return no;
     }
-    if (this.#reaches(to.split('.')[0], from.split('.')[0]))
-      return 'That would feed a module back into itself. Signals here flow one way.';
+    if (this.#reaches(to, from)) return 'That would feed a module back into itself. Signals here flow one way.';
     return null;
   }
-  #reaches(start, goal) {
-    if (start === goal) return true;
-    for (const [to, from] of this.cables)
-      if (from.split('.')[0] === start && this.#reaches(to.split('.')[0], goal)) return true;
-    return false;
+  // Does what goes into this input ever come out of that output?
+  #reaches(input, output) {
+    const [id] = input.split('.');
+    return Object.entries(MODULES[id].jacks).some(([name, j]) => {
+      const out = `${id}.${name}`;
+      if (j.dir !== 'out' || (j.from && !j.from.includes(input))) return false;
+      return out === output || [...this.cables].some(([to, from]) => from === out && this.#reaches(to, output));
+    });
   }
 
   hasCable(from, to) { return this.cables.get(to) === from; }
@@ -561,9 +627,9 @@ export class Engine extends EventTarget {
   connect(from, to) {
     if (this.hasCable(from, to)) return;
     this.disconnect(to);
+    this.effects[to.split('.')[0]]?.wake?.(); // reverbs are only worked out once something uses them
     this.io[from].connect(this.io[to]);
     this.cables.set(to, from);
-    if (to === 'vca.am') this.#tuneTremolo();
     this.#changed({ type: 'cable', from, to });
   }
 
@@ -572,7 +638,6 @@ export class Engine extends EventTarget {
     if (!from) return;
     this.io[from].disconnect(this.io[to]);
     this.cables.delete(to);
-    if (to === 'vca.am') this.#tuneTremolo();
     for (const id of Object.keys(this.envs)) if (!this.#fed(`${id}.gate`)) this.#envGate(id, false); // never leave a note stuck
     this.#changed({ type: 'uncable', from, to });
   }
@@ -605,15 +670,25 @@ export class Engine extends EventTarget {
       case 'mult.b':
       case 'mult.c': return this.inputLevel('mult.in');
       case 'ring.out': return this.inputLevel('ring.a') * this.inputLevel('ring.b');
-      case 'vco2.out':
+      case 'atv.out1': return this.params['atv.amt1'] * this.inputLevel('atv.in1') + this.params['atv.offset1'];
+      case 'atv.out2': return this.params['atv.amt2'] * this.inputLevel('atv.in2') + this.params['atv.offset2'];
+      case 'track.out': return this.trackVolts(this.#controlAt('track.in'));
+      case 'echo.out': return this.inputLevel('echo.in');
       case 'env.out': return this.envLevel('env');
       case 'fenv.out': return this.envLevel('fenv');
       case 'lfo.out': return this.lfoValue(); // -1..1
-      case 'vco.out': return 1;
+      case 'vco.out':
+      case 'vco2.out': return 1;
       case 'vcf.out': return this.inputLevel('vcf.in');
-      case 'vca.out': return Math.min(1, Math.abs(this.inputLevel('vca.cv'))) * this.inputLevel('vca.in');
+      case 'vca.out':
+      case 'vca2.out': {
+        const [id] = key.split('.');
+        return Math.max(0, Math.min(1, this.inputLevel(`${id}.cv`))) * this.inputLevel(`${id}.in`);
+      }
+      case 'sum.out': return Math.min(1, [1, 2, 3].reduce((sum, n) => sum + this.params[`sum.level${n}`] * this.inputLevel(`sum.in${n}`), 0));
     }
-    return 0;
+    const [id] = key.split('.');
+    return this.effects[id] ? this.inputLevel(`${id}.in`) : 0;
   }
   inputLevel(key) {
     const from = this.cables.get(key);
@@ -625,12 +700,22 @@ export class Engine extends EventTarget {
     return from && this.trace(from).signal !== 'audio' ? this.outputLevel(from) : 0;
   }
   oscHz() {
-    return this.params['vco.tune'] * 2 ** (this.#controlAt('vco.voct') + (this.#controlAt('vco.fm') * this.fmCents()) / 1200);
+    return this.params['vco.tune'] * 2 ** (this.#controlAt('vco.voct') + this.#controlAt('vco.fm'));
   }
   cutoffHz() {
     const p = this.params;
-    return p['vcf.cutoff'] * 2 ** (p['vcf.amt'] * this.#controlAt('vcf.env') + p['vcf.lfoamt'] * this.#controlAt('vcf.lfo'));
+    return this.cutoffRest() * 2 ** (p['vcf.amt'] * this.#controlAt('vcf.env') + p['vcf.lfoamt'] * this.#controlAt('vcf.lfo'));
   }
+  // Where the cutoff sits for this key while nothing else pushes it.
+  cutoffRest() { return this.params['vcf.cutoff'] * 2 ** (this.params['vcf.track'] * this.#controlAt('vcf.key')); }
+  // Where a full envelope pushes it, or null when no envelope amount is in play.
+  cutoffPeak() { return this.cables.has('vcf.env') && this.params['vcf.amt'] ? this.cutoffRest() * 2 ** this.params['vcf.amt'] : null; }
+  // What the key tracker gives for a voltage at its input.
+  trackVolts(v) {
+    const p = this.params;
+    return p['track.amount'] * trackShape(p['track.shape'], v - noteToVolts(Math.round(p['track.pivot'])));
+  }
+  echoSeconds() { return Math.min(ECHO_MAX, this.params['echo.time'] * 2 ** this.#controlAt('echo.cv')); }
   filterInUse() {
     let key = this.cables.get('out.in');
     while (key) {

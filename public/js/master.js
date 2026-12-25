@@ -1,5 +1,11 @@
-// The last stop before the speakers, shared by every page: volume and a safety limiter.
+// What every page's sound shares: how it opens the sound card, and the last stop before the speakers.
 
+// Sound is made this many seconds ahead. 'interactive' asks for as little as 5 ms, and one late block is a
+// crackle. This is about four times safer, and a key press still sounds immediate.
+const AHEAD = 0.02;
+export const openAudio = () => new AudioContext({ latencyHint: AHEAD });
+
+// Volume and a safety limiter.
 export function createMaster(ctx) {
   const gain = (value) => new GainNode(ctx, { gain: value });
   const mix = gain(1); // everything audible; the screens listen here

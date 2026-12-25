@@ -13,7 +13,8 @@ const GROUPS = ['Listen', 'Lessons', 'Play the keys', 'Quiz', 'View'];
 
 // combo: 'Space', 'n', 'Shift+W', '1'... matched by key position, like the piano.
 // keys: what to print, if not the combo. Without a label it works but is not listed. when(): is it available right now? repeat: allow holding it down.
-export function addShortcut({ group, label, combo, keys = [combo], run, when = () => true, repeat = false }) {
+// at: the button that does the same. It flashes too, and holding Shift shows the key on it.
+export function addShortcut({ group, label, combo, keys = [combo], run, when = () => true, repeat = false, at }) {
   const row = h('li', {}, h('span', {}, label ?? ''), h('span', { class: 'combo' }, keys.map((k) => h('kbd', {}, k))));
   if (label) groups[group].append(row);
   const codes = [combo ?? []].flat().map((c) => {
@@ -22,15 +23,19 @@ export function addShortcut({ group, label, combo, keys = [combo], run, when = (
     const code = { Space: 'Space', '−': 'Minus', '=': 'Equal', '?': 'Slash' }[key] ?? (/\d/.test(key) ? `Digit${key}` : `Key${key.toUpperCase()}`);
     return { code, shift };
   });
-  const entry = { row, codes, run, when, repeat };
+  if (at && codes[0].shift) $(at).dataset.shift = keys.at(-1);
+  const entry = { row, codes, run, when, repeat, at };
   entries.push(entry);
   return () => flash(row);
 }
 
-function flash(row) {
-  row.classList.remove('hit');
-  void row.offsetWidth; // restart the animation if the key is pressed again quickly
-  row.classList.add('hit');
+const fading = new WeakMap();
+function flash(el) {
+  clearTimeout(fading.get(el));
+  el.classList.remove('hit');
+  void el.offsetWidth; // restart the animation if the key is pressed again quickly
+  el.classList.add('hit');
+  fading.set(el, setTimeout(() => el.classList.remove('hit'), 900)); // or it would play again whenever it is next shown
 }
 
 export function initShortcuts() {
@@ -68,8 +73,14 @@ export function initShortcuts() {
     show();
   };
   button.addEventListener('click', pin);
-  addShortcut({ group: 'View', label: 'Pin this list', combo: ['Shift+K', 'Shift+?'], keys: ['Shift', 'K'], run: pin });
+  addShortcut({ group: 'View', label: 'Pin this list', combo: ['Shift+K', 'Shift+?'], keys: ['Shift', 'K'], run: pin, at: '#shortcuts-button' });
   show();
+
+  // While Shift is down, every button with a Shift shortcut shows its key. Mouse moves are checked as well,
+  // because Shift can be pressed or let go while another window has the keyboard.
+  const shift = (e) => document.body.classList.toggle('shifting', e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !$('#welcome').open);
+  for (const type of ['keydown', 'keyup', 'pointermove']) addEventListener(type, shift, true);
+  for (const type of ['blur', 'pagehide']) addEventListener(type, () => document.body.classList.remove('shifting'));
 
   // Capture, so a focused button does not also react. Enter still presses buttons.
   addEventListener('keydown', (e) => {
@@ -81,6 +92,7 @@ export function initShortcuts() {
     if (e.repeat && !hit.repeat) return;
     hit.run();
     flash(hit.row);
+    if (hit.at) flash($(hit.at));
   }, true);
   // Browsers press a focused button when Space is released, so that has to be stopped too.
   addEventListener('keyup', (e) => {

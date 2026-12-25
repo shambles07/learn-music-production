@@ -5,7 +5,7 @@
 
 import * as midi from './midi-codec.js';
 import { noteToHz } from './dsp.js';
-import { createMaster } from './master.js';
+import { createMaster, openAudio } from './master.js';
 
 const SOUNDS = [
   { name: 'Keys', wave: 'sawtooth', level: 0.16, attack: 0.004, decay: 1.2, sustain: 0.55, cutoff: 1800 },
@@ -18,7 +18,7 @@ const PATTERN = [36, null, 48, 36, null, 39, 43, 46]; // one step per sixteenth 
 const STEP_TICKS = 6; // 24 clocks per quarter note, so 6 per sixteenth
 
 export class MidiSynth extends EventTarget {
-  constructor(defaults, ctx = new AudioContext({ latencyHint: 'interactive' })) {
+  constructor(defaults, ctx = openAudio()) {
     super();
     this.ctx = ctx;
     this.params = { ...defaults };
@@ -50,16 +50,33 @@ export class MidiSynth extends EventTarget {
     this.#receive(bytes, at);
     this.#changed({ type: 'midi', bytes, at });
   }
-  noteOn(note) {
+  noteOn(note, velocity = this.params['midi.velocity']) {
     this.held = this.held.filter((n) => n !== note).concat(note);
     this.sentOn = this.channel; // a note must end on the channel it began on
-    this.send(midi.noteOn(this.channel, note, Math.round(this.params['midi.velocity'])));
+    this.send(midi.noteOn(this.channel, note, Math.round(velocity)));
     this.#changed({ type: 'note', note });
   }
   noteOff(note) {
     if (!this.held.includes(note)) return;
     this.held = this.held.filter((n) => n !== note);
     this.send(midi.noteOff(this.sentOn, note));
+  }
+  // A real controller's messages, passed on exactly as they came. Only while `direct` is on.
+  fromDevice(bytes) {
+    if (!this.direct) return false;
+    if (bytes[0] >= 0xf8) return true; // clock and "still here" messages would bury everything else
+    const kind = bytes[0] >> 4;
+    const [, note, velocity] = bytes;
+    if (kind === 0x8 || kind === 0x9) {
+      this.held = this.held.filter((n) => n !== note);
+      if (kind === 0x9 && velocity) {
+        this.held.push(note);
+        this.sentOn = (bytes[0] & 15) + 1;
+      }
+    }
+    this.send(bytes);
+    this.#changed({ type: 'device', bytes });
+    return true;
   }
   allNotesOff() { for (const n of [...this.held]) this.noteOff(n); }
 

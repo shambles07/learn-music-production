@@ -80,3 +80,16 @@ test('slew limits how fast the random LFO moves', () => {
   near(biggest(1), 2 / 128, 1e-6, 'one step to cross the range');
   near(biggest(4), 2 / 512, 1e-6, 'four steps to cross the range');
 });
+
+test('key tracking follows the keys one to one, and each response bends as described', () => {
+  for (const x of [-2, -1 / 12, 0, 1 / 12, 2]) assert.equal(dsp.trackShape('line', x), x);
+  assert.deepEqual([-1, -1 / 12, 0, 1 / 12, 1].map((x) => dsp.trackShape('split', x)), [-1, -1, 1, 1, 1]);
+  assert.deepEqual([-1.5, 0, 1.5].map((x) => dsp.trackShape('vee', x)), [1.5, 0, 1.5]);
+});
+
+test('an attenuverter knob is zero in the middle, full at both ends, and finest near zero', () => {
+  const spec = { min: -1, max: 1, fine: true };
+  assert.deepEqual([0, 0.5, 1].map((n) => dsp.fromNorm(spec, n) + 0), [-1, 0, 1]);
+  for (const v of [-1, -0.38, -0.02, 0, 0.02, 0.58, 1]) near(dsp.fromNorm(spec, dsp.toNorm(spec, v)), v, 1e-9);
+  assert.ok(dsp.fromNorm(spec, 0.52) < 0.002);
+});

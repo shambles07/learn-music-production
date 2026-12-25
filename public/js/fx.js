@@ -6,25 +6,26 @@ import { createKeyboard } from './keyboard.js';
 import { FxEngine, SOURCES } from './fx-engine.js';
 import { UNITS } from './fx-units.js';
 import { Scopes } from './scopes.js';
+import { screens } from './view.js';
 import * as views from './fx-views.js';
 import { FX_LESSONS, FX_RECIPES, BOARD } from './lessons-fx.js';
 import { h, knob, choice, waveColour } from './ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 
+const welcome = {
+  title: 'Copy it, delay it, feed it back',
+  text: 'Echo, chorus, flanger, reverb: most famous effects are a sound added to late copies of itself. Take them apart here, then build a pedalboard.',
+  small: 'Use headphones for this one, because some lessons are about left and right. Modulation is a good warm-up, since many effects contain an LFO.',
+};
 buildShell({
   page: 'fx',
   workspaces: [{ id: 'fx', label: 'Effects workbench' }],
-  welcome: {
-    title: 'Copy it, delay it, feed it back',
-    text: 'Echo, chorus, flanger, reverb: most famous effects are a sound added to late copies of itself. Take them apart here, then build a pedalboard.',
-    small: 'Use headphones for this one, because some lessons are about left and right. Modulation is a good warm-up, since many effects contain an LFO.',
-  },
 });
 
 const engine = new FxEngine();
 const keyboard = createKeyboard(engine);
-const scopes = new Scopes(engine, { wave: $('#wave'), spectrum: $('#spectrum'), spectrogram: $('#spectrogram') });
+const scopes = new Scopes(engine, screens());
 const defaults = { ...engine.params };
 
 let shown = [];                       // the pictures of this lesson
@@ -137,7 +138,7 @@ const transport = {
 };
 
 const { start, record, check } = createCourse({
-  page: 'fx', engine, state, transport, store: 'first-patch-fx', lessons: FX_LESSONS, recipes: FX_RECIPES,
+  page: 'fx', welcome, engine, state, transport, store: 'first-patch-fx', lessons: FX_LESSONS, recipes: FX_RECIPES,
   open({ fx }) {
     for (const [k, v] of Object.entries({ ...defaults, ...fx.params, 'src.kind': fx.kind })) engine.set(k, v);
     Object.assign(state, { strikes: 0, hardest: 0 });
@@ -217,4 +218,4 @@ engine.addEventListener('change', ({ detail: d }) => {
   check(d.type === 'note');
 });
 
-start('Start with two copies');
+start();

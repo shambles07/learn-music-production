@@ -1,16 +1,19 @@
 // What each module looks like: its controls, its jacks, and the tooltip for every part.
 // The engine takes its default values from here and the rack draws itself from here.
 
+import { noteName } from './dsp.js';
+import { UNITS } from './fx-units.js';
+
 const hz = (v) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 1 : 2)} kHz` : `${Math.round(v)} Hz`);
 const secs = (v) => (v < 1 ? `${v < 0.01 ? (v * 1000).toFixed(1) : Math.round(v * 1000)} ms` : `${v.toFixed(2)} s`);
 const pct = (v) => `${Math.round(v * 100)}%`;
+const signedPct = (v) => `${Math.round(v * 100) > 0 ? '+' : ''}${pct(v).replace('-', '−')}`;
+const amount = (v) => (Math.abs(v) < 0.0995 && v ? `${v > 0 ? '+' : '−'}${(Math.abs(v) * 100).toFixed(1)}%` : signedPct(v));
+const volts = (v) => `${v > 0.004 ? '+' : v < -0.004 ? '−' : ''}${Math.abs(v).toFixed(2)} V`;
 const octs = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)} oct`;
 
 // stage: which part of an envelope a knob sets, so it can wear that part's colour.
 const time = (stage, label, value, tip, max = 4) => ({ stage, label, min: 0.001, max, log: true, value, fmt: secs, tip });
-
-// How far the oscillator's LFO input bends the pitch, in semitones.
-export const fmDepth = (p) => (p['vco.range'] === 'coarse' ? Math.round(p['vco.fmamt'] * 24) : p['vco.fmamt']);
 
 // Which kinds of output can drive which kinds of input. An input that waits for a signal to go
 // high (PULSE) also takes the LFO: see Engine.refusal.
@@ -18,8 +21,14 @@ const AUDIO = ['audio'];
 const PULSE = ['gate', 'clock'];
 const ANY = ['pitch', 'gate', 'clock', 'cv', 'audio'];
 
+// An output with `from` passes on what arrives at those inputs. `scaled`: not an exact copy, so a gate or a
+// pitch comes out as plain modulation.
 // Parts marked `needs` only appear when one of these is on the bench, or in the lesson's module list.
+// Listing 'everything' shows them all.
 const MODULATOR = ['lfo', 'vco2', 'ring'];
+const KEYTRACK = ['keytrack'];
+const OFFSET = ['offset'];
+// `scales` names the input a knob sets the strength of. While that input is empty the knob is dimmed.
 
 const semis = (v) => `${v > 0 ? '+' : ''}${Math.round(v)}`;
 const slowHz = (v) => (v < 100 ? `${v.toFixed(v < 10 ? 2 : 1)} Hz` : hz(v));
@@ -55,6 +64,31 @@ const envelope = (name, target, defaults) => ({
   },
 });
 
+const amplifier = (name, tip) => ({
+  name,
+  tag: 'VCA',
+  kind: 'amplifier',
+  tip,
+  controls: {
+    level: { label: 'Level', min: 0, max: 1, value: 0.8, fmt: pct, tip: 'How loud the sound gets when the control voltage is at its maximum.' },
+  },
+  jacks: {
+    in: { label: 'In', dir: 'in', accepts: AUDIO, tip: 'The sound whose volume you want to control.' },
+    cv: { label: 'CV', dir: 'in', accepts: ANY, tip: 'Control Voltage. 0 volts or less is silent, and 1 volt is full volume. With nothing plugged in, the amplifier stays shut.' },
+    out: { label: 'Out', dir: 'out', signal: 'audio', tip: 'The sound after its volume has been shaped.' },
+  },
+});
+
+// The effects from the Effects course, as modules for the Lab.
+const effect = (id) => ({
+  name: UNITS[id].name, tag: 'FX', kind: 'effect', tip: UNITS[id].tip, controls: UNITS[id].controls,
+  jacks: {
+    in: { label: 'In', dir: 'in', accepts: AUDIO, tip: 'The sound to change.' },
+    out: { label: 'Out', dir: 'out', signal: 'audio', tip: 'The sound with the effect on it.' },
+  },
+});
+export const EFFECTS = ['drive', 'crush', 'chorus', 'flanger', 'phaser', 'verb', 'stereo'];
+
 export const MODULES = {
   vco: {
     name: 'Oscillator', tag: 'VCO', kind: 'oscillator',
@@ -70,23 +104,11 @@ export const MODULES = {
       },
       tune: { label: 'Tune', min: 32.703, max: 1046.5, log: true, value: 130.813, fmt: hz, tip: 'The pitch when the V/Oct input is at 0 volts, or has nothing plugged in.' },
       width: { label: 'Width', min: 0.05, max: 0.95, value: 0.5, fmt: pct, needs: MODULATOR, tip: 'Pulse width: how much of each cycle a square wave spends high. 50% is a true square. Other waves ignore it.' },
-      pwmamt: { label: 'PWM', min: 0, max: 1, value: 0, fmt: pct, needs: MODULATOR, tip: 'How far the voltage at the PWM input moves the pulse width.' },
-      fmamt: {
-        label: 'Bend', min: 0, max: 1, value: 0, needs: MODULATOR, follows: 'range',
-        fmt: (v, p) => (p['vco.range'] === 'coarse' ? `±${fmDepth(p)} st` : `±${Math.round(v * 100)} ct`),
-        tip: 'How far the voltage at the Pitch input bends the note. 100 cents (ct) make one semitone (st).',
-      },
-      range: {
-        label: 'Bend range', value: 'fine', needs: MODULATOR, options: [
-          ['fine', 'Fine', 'Up to one semitone each way. For vibrato.'],
-          ['coarse', 'Coarse', 'Up to two octaves each way, in whole semitones. For trills, sirens and arcade sounds.'],
-        ],
-      },
     },
     jacks: {
       voct: { label: 'V/Oct', dir: 'in', accepts: ANY, tip: 'One volt per octave. Each extra volt doubles the frequency, which raises the pitch by an octave.' },
-      fm: { label: 'Pitch', dir: 'in', accepts: ANY, needs: MODULATOR, tip: 'A voltage here bends the pitch. Bend sets how far.' },
-      pwm: { label: 'PWM', dir: 'in', accepts: ANY, needs: MODULATOR, tip: 'Pulse Width Modulation. A voltage here moves the pulse width.' },
+      fm: { label: 'FM', dir: 'in', accepts: ANY, needs: MODULATOR, tip: 'Frequency Modulation. It is added to V/Oct and works the same way: one volt bends the pitch by a whole octave. For less, go through an attenuverter first.' },
+      pwm: { label: 'PWM', dir: 'in', accepts: ANY, needs: MODULATOR, tip: 'Pulse Width Modulation. It is added to Width: half a volt adds 50%. At 0% or 100% there is no pulse left, and no sound.' },
       out: { label: 'Out', dir: 'out', signal: 'audio', tip: 'The raw wave. It never stops, whether or not anyone is playing.' },
     },
   },
@@ -140,30 +162,20 @@ export const MODULES = {
       },
       cutoff: { label: 'Cutoff', min: 30, max: 18000, log: true, value: 18000, fmt: hz, tip: 'The frequency where the filter starts to bite.' },
       res: { label: 'Resonance', min: 0, max: 1, value: 0, fmt: pct, tip: 'Boosts the harmonics right at the cutoff. Turn it up, then sweep the cutoff.' },
-      amt: { label: 'Env amt', min: -6, max: 6, value: 0, fmt: octs, tip: 'How far, in octaves, the voltage at the Env input moves the cutoff. Negative values push it down.' },
-      lfoamt: { label: 'LFO amt', min: 0, max: 4, value: 0, fmt: octs, needs: MODULATOR, tip: 'How far, in octaves each way, the voltage at the LFO input moves the cutoff.' },
+      amt: { label: 'Env amt', scales: 'env', min: -6, max: 6, value: 0, fmt: octs, tip: 'How far, in octaves, the voltage at the Env input moves the cutoff. Negative values push it down.' },
+      lfoamt: { label: 'LFO amt', scales: 'lfo', min: 0, max: 4, value: 0, fmt: octs, needs: MODULATOR, tip: 'How far, in octaves each way, the voltage at the LFO input moves the cutoff.' },
+      track: { label: 'Key track', scales: 'key', min: -1, max: 1, value: 0, fmt: signedPct, needs: KEYTRACK, tip: 'How closely the cutoff follows the keyboard. +100% moves it exactly as far as the pitch. Below zero it moves the other way.' },
     },
     jacks: {
       in: { label: 'In', dir: 'in', accepts: AUDIO, tip: 'The sound to be filtered.' },
       env: { label: 'Env', dir: 'in', accepts: ANY, tip: 'A voltage here moves the cutoff. Env amt sets how far.' },
       lfo: { label: 'LFO', dir: 'in', accepts: ANY, needs: MODULATOR, tip: 'A second way to move the cutoff. LFO amt sets how far.' },
+      key: { label: 'Key', dir: 'in', accepts: ANY, needs: KEYTRACK, tip: 'Patch Pitch CV in here and the cutoff can follow the keys. Key track sets how closely. At 0 volts, which is C3, the cutoff stays where the knob is.' },
       out: { label: 'Out', dir: 'out', signal: 'audio', tip: 'What is left after the filter has done its work.' },
     },
   },
-  vca: {
-    name: 'Amplifier', tag: 'VCA', kind: 'amplifier',
-    tip: 'Voltage-Controlled Amplifier. Think of a volume knob turned by a voltage instead of a hand.',
-    controls: {
-      level: { label: 'Level', min: 0, max: 1, value: 0.8, fmt: pct, tip: 'How loud the sound gets when the control voltage is at its maximum.' },
-      amamt: { label: 'Tremolo', min: 0, max: 1, value: 0, fmt: pct, needs: MODULATOR, tip: 'How deeply the voltage at the LFO input dips the volume.' },
-    },
-    jacks: {
-      in: { label: 'In', dir: 'in', accepts: AUDIO, tip: 'The sound whose volume you want to control.' },
-      cv: { label: 'CV', dir: 'in', accepts: ANY, tip: 'Control Voltage. 0 is silent and 1 is full volume. With nothing plugged in, the amplifier stays shut.' },
-      am: { label: 'LFO', dir: 'in', accepts: ANY, needs: MODULATOR, tip: 'A second volume control, on top of the envelope. Tremolo sets how deep.' },
-      out: { label: 'Out', dir: 'out', signal: 'audio', tip: 'The sound after its volume has been shaped.' },
-    },
-  },
+  vca: amplifier('Amplifier', 'Voltage-Controlled Amplifier. Think of a volume knob turned by a voltage instead of a hand.'),
+  vca2: amplifier('Amplifier 2', 'A second amplifier, exactly like the first. Send a sound through both and it gets two separate volume controls.'),
   out: {
     name: 'Speaker', tag: 'OUT', kind: 'speaker',
     tip: 'Whatever reaches this module comes out of your speakers and appears on the three screens.',
@@ -199,7 +211,7 @@ export const MODULES = {
       },
     },
     jacks: {
-      out: { label: 'Out', dir: 'out', signal: 'cv', tip: 'The LFO as a control voltage, swinging between −1 and +1.' },
+      out: { label: 'Out', dir: 'out', signal: 'cv', tip: 'The LFO as a control voltage, swinging between −1 and +1 volt.' },
     },
   },
   keys: {
@@ -245,6 +257,64 @@ export const MODULES = {
       ...Object.fromEntries(['a', 'b', 'c'].map((n) => [n, { label: n.toUpperCase(), dir: 'out', from: ['mult.in'], tip: 'An exact copy of whatever is plugged into In.' }])),
     },
   },
+  atv: {
+    name: 'Attenuverter', tag: 'ATV', kind: 'utility',
+    tip: 'Makes a signal smaller, turns it upside down, or both. This one is a pair: 1 and 2 work separately.',
+    controls: Object.fromEntries([...[1, 2].map((n) => [`amt${n}`, {
+      label: `Amount ${n}`, scales: `in${n}`, min: -1, max: 1, fine: true, value: 0, fmt: amount,
+      tip: `How much of In ${n} reaches Out ${n}. In the middle, nothing. To the right, more of it. To the left, more of it upside down.`,
+    }]), ...[1, 2].map((n) => [`offset${n}`, {
+      label: `Offset ${n}`, min: -1, max: 1, value: 0, fmt: volts, needs: OFFSET,
+      tip: `A steady voltage added to Out ${n}, after Amount ${n}. It moves the whole signal up or down.`,
+    }])]),
+    jacks: Object.fromEntries([1, 2].flatMap((n) => [
+      [`in${n}`, { label: `In ${n}`, dir: 'in', accepts: ANY, tip: 'The signal to make smaller or turn over.' }],
+      [`out${n}`, { label: `Out ${n}`, dir: 'out', from: [`atv.in${n}`], scaled: true, tip: `In ${n}, multiplied by Amount ${n}, plus any offset.` }],
+    ])),
+  },
+  track: {
+    name: 'Key tracker', tag: 'KEY', kind: 'utility',
+    tip: 'Turns “which key?” into a control voltage you can bend to your needs, then send anywhere.',
+    controls: {
+      shape: {
+        label: 'Response', value: 'line', options: [
+          ['line', 'Line', 'The further a key is from the pivot, the further the voltage moves. Up on one side, down on the other.'],
+          ['split', 'Split', 'Only two values: one for keys below the pivot, another from the pivot up.'],
+          ['vee', 'V', 'Distance only. Keys far from the pivot count the same whether they are above or below it.'],
+        ],
+      },
+      amount: { label: 'Amount', scales: 'in', min: -1, max: 1, value: 0, fmt: signedPct, tip: 'How strongly the keys count. +100% gives one volt per octave, the same as the keyboard. Below zero the response is upside down.' },
+      pivot: { label: 'Pivot', scales: 'in', min: 36, max: 72, value: 48, fmt: (v) => noteName(Math.round(v)), tip: 'The key that everything is measured from.' },
+    },
+    jacks: {
+      in: { label: 'Pitch', dir: 'in', accepts: ANY, tip: 'The voltage to follow, usually Pitch CV from the keyboard.' },
+      out: { label: 'Out', dir: 'out', signal: 'cv', tip: 'The reshaped voltage. Send it to anything that should depend on which key you play.' },
+    },
+  },
+  echo: {
+    name: 'Delay', tag: 'DLY', kind: 'timing',
+    tip: 'Repeats what it hears, a little later and a little quieter each time.',
+    controls: {
+      time: { label: 'Time', min: 0.05, max: 1, log: true, value: 0.3, fmt: secs, tip: 'The time between repeats while the Time input is at 0 volts.' },
+      fb: { label: 'Feedback', min: 0, max: 0.9, value: 0.55, fmt: pct, tip: 'How much of each repeat goes round again. More feedback, more repeats.' },
+      mix: { label: 'Mix', min: 0, max: 1, value: 0.6, fmt: pct, tip: 'How loud the repeats are.' },
+    },
+    jacks: {
+      in: { label: 'In', dir: 'in', accepts: AUDIO, tip: 'The sound to repeat.' },
+      cv: { label: 'Time', dir: 'in', accepts: ANY, tip: 'A voltage here changes the time between repeats. Each volt up doubles it, and each volt down halves it.' },
+      out: { label: 'Out', dir: 'out', signal: 'audio', tip: 'The original sound with its repeats.' },
+    },
+  },
+  sum: {
+    name: 'Mixer', tag: 'MIX', kind: 'utility',
+    tip: 'Adds up to three sounds together, each at its own level.',
+    controls: Object.fromEntries([1, 2, 3].map((n) => [`level${n}`, { label: `Level ${n}`, scales: `in${n}`, min: 0, max: 1, value: 0.6, fmt: pct, tip: `How loud the sound at In ${n} is in the mix.` }])),
+    jacks: {
+      ...Object.fromEntries([1, 2, 3].map((n) => [`in${n}`, { label: `In ${n}`, dir: 'in', accepts: AUDIO, tip: 'One of the sounds to mix.' }])),
+      out: { label: 'Out', dir: 'out', signal: 'audio', tip: 'All three added together.' },
+    },
+  },
+  ...Object.fromEntries(EFFECTS.map((id) => [id, effect(id)])),
   fenv: envelope('Filter envelope', "the filter's Env input", { a: 0.004, d: 0.4, s: 0.3, r: 0.3 }),
   env: envelope('Amp envelope', "the amplifier's CV input", { a: 0.01, d: 0.3, s: 0.6, r: 0.25 }),
 };

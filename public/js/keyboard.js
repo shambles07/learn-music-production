@@ -2,9 +2,10 @@
 // The engine only needs noteOn(note), noteOff(note) and `held`, a list of sounding notes.
 // If it also has bend(-1..1) and mod(0..1), the pitch and modulation wheels can be shown.
 
-import { h, onWheel, reducedMotion } from './ui.js';
+import { h, onWheel, reducedMotion, toast } from './ui.js';
 import { addShortcut } from './shortcuts.js';
 import { view, saveView, KEY_COUNTS } from './view.js';
+import { playFrom } from './midi-in.js';
 
 const $ = (sel) => document.querySelector(sel);
 const KEY_CODES = ['KeyA', 'KeyW', 'KeyS', 'KeyE', 'KeyD', 'KeyF', 'KeyT', 'KeyG', 'KeyY', 'KeyH', 'KeyU', 'KeyJ', 'KeyK', 'KeyO', 'KeyL', 'KeyP', 'Semicolon'];
@@ -46,14 +47,15 @@ export function createKeyboard(engine) {
     buildKeys();
   }
 
-  function press(source, n) {
-    const note = 48 + 12 * octave + n;
+  // note: a MIDI note number. velocity: only controllers know it, and only some engines use it.
+  function pressNote(source, note, velocity) {
     if (hold) for (const other of [...sources.keys()]) release(other, true);
     sources.set(source, note);
-    latest = n;
-    engine.noteOn(note);
+    latest = note - 48 - 12 * octave;
+    engine.noteOn(note, velocity);
     showKeys();
   }
+  const press = (source, n) => pressNote(source, 48 + 12 * octave + n);
   function release(source, force = false) {
     if (!sources.has(source) || (hold && !force)) return;
     const note = sources.get(source);
@@ -192,7 +194,7 @@ export function createKeyboard(engine) {
       clearTimeout(idle);
       idle = setTimeout(release, 180);
     });
-    return { el: h('div', { class: 'wheel-box' }, el, h('span', {}, id === 'bend' ? 'Pitch' : 'Mod')), set };
+    return { el: h('div', { class: 'wheel-box' }, el, h('span', {}, id === 'bend' ? 'Pitch' : 'Mod')), set, turn: (v) => { cancelAnimationFrame(flight); set(v); } };
   }
   const wheels = engine.bend && {
     bend: wheel({ id: 'bend', name: 'Pitch wheel', min: -1, spring: true, move: (v) => engine.bend(v), tip: 'Bends the note up or down. A spring returns it to the middle, which is zero, when you let go.' }),
@@ -203,6 +205,35 @@ export function createKeyboard(engine) {
     $('#wheels').hidden = !on;
     for (const w of Object.values(wheels)) w.set(0);
   }
+
+  // Browsers keep a page silent until someone clicks or types on it. A controller does not count.
+  function wake() {
+    if (engine.ctx.state === 'running') return;
+    engine.ctx.resume();
+    toast('Click anywhere on the page once to turn the sound on.');
+  }
+  playFrom({
+    on(note, velocity) {
+      if (!playable()) return;
+      wake();
+      pressNote(`midi${note}`, note, velocity);
+    },
+    off: (note) => release(`midi${note}`),
+    releaseAll() {
+      if (hold) return;
+      releaseAll();
+      engine.allNotesOff();
+    },
+    wheel: (id, v) => wheels?.[id].turn(v),
+    direct(bytes) { // the MIDI page can also take a controller's own bytes
+      const used = !!engine.fromDevice?.(bytes);
+      if (used) {
+        wake();
+        showKeys();
+      }
+      return used;
+    },
+  });
 
   function holdLatest() {
     setHold(true);

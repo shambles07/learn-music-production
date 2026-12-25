@@ -95,6 +95,9 @@ const wheelRange = (el) => gather(
 
 /* ---------- controls ---------- */
 
+// Every knob on the page: key -> { label, turn(0..1) }. A MIDI controller turns them through this.
+export const knobs = new Map();
+
 export function knob(key, spec, engine) {
   const dial = h('div', { class: 'dial' }, h('i'));
   const readout = h('output', { class: 'readout' });
@@ -113,6 +116,7 @@ export function knob(key, spec, engine) {
     el.setAttribute('aria-valuetext', text);
   };
   const nudge = (n) => engine.set(key, fromNorm(spec, n));
+  knobs.set(key, { label: spec.label, turn: nudge });
   onWheel(el, gather(() => toNorm(spec, engine.params[key]), nudge));
 
   el.addEventListener('pointerdown', (e) => {
@@ -219,6 +223,13 @@ export function initTooltips() {
     const el = e.target.closest?.('[data-tip]');
     hide();
     if (el?.matches(':focus-visible')) show(el);
+  });
+  // A tap has no hover, so a tap on an explained word opens its tooltip at once.
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest?.('.term');
+    if (!el) return;
+    hide();
+    show(el);
   });
   document.addEventListener('focusout', hide);
   document.addEventListener('pointerdown', hide);

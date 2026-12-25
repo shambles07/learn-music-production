@@ -46,7 +46,7 @@ export class Scopes {
   }
 
   // f0: the pitch being played, or null when there is no single one. filter: {plan, fc} to overlay, or null.
-  // colour: for the waveform. A hidden screen has no width and is skipped.
+  // peak: how far an envelope can push fc, or null. colour: for the waveform. A hidden screen has no width and is skipped.
   tick(dt, f0, filter, colour) {
     this.fine.getFloatTimeDomainData(this.wave);
     this.fine.getFloatFrequencyData(this.fineDb);
@@ -142,14 +142,15 @@ export class Scopes {
       }
     }
 
-    if (filter) {
+    for (const [fc, colour] of filter ? [[filter.peak, css('--m-envelope')], [filter.fc, '#fff']] : []) {
+      if (!fc) continue;
       g.beginPath();
       for (let x = 0; x <= w; x += 2) {
         const f = LOW * (HIGH / LOW) ** (x / w);
-        const db = 20 * Math.log10(filterMagnitude(filter.plan, f, filter.fc) + 1e-9);
+        const db = 20 * Math.log10(filterMagnitude(filter.plan, f, fc) + 1e-9);
         g.lineTo(x, Math.min(base, base * 0.3 - (db / (CEIL - FLOOR)) * base));
       }
-      g.strokeStyle = '#fff';
+      g.strokeStyle = colour;
       g.lineWidth = 1.5;
       g.setLineDash([5, 4]);
       g.stroke();

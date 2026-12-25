@@ -3,7 +3,10 @@
 import { h, initTooltips, toast, clearToast } from './ui.js';
 import { PAGES } from './shell.js';
 import { addShortcut } from './shortcuts.js';
-import { toggleScreen, toggleLayout, toggleTheme } from './view.js';
+import { view, saveView, toggleScreen, toggleLayout, toggleTheme } from './view.js';
+import { explain } from './glossary.js';
+import { initSettings, offerMidi } from './settings.js';
+import { midiIn } from './midi-in.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -12,7 +15,8 @@ const $ = (sel) => document.querySelector(sel);
 // open(lesson) / close(lesson): set up and clear away the page's own workspace
 // transport: { playing(), toggle() }, what Space and the Play button do
 // frame(dt, lesson): draw   recipes: buttons for lessons that ask for them   onRecipe(recipe): load one
-export function createCourse({ page, store, lessons, engine, state, transport, open, close, frame, recipes = [], onRecipe, onTask }) {
+// welcome: { title, text, small }, shown above the first lesson
+export function createCourse({ page, welcome, store, lessons, engine, state, transport, open, close, frame, recipes = [], onRecipe, onTask }) {
   const tooltips = initTooltips();
   const nextPage = PAGES[PAGES.findIndex((p) => p.id === page) + 1];
   let lesson = lessons[0];
@@ -28,8 +32,7 @@ export function createCourse({ page, store, lessons, engine, state, transport, o
   const record = (tag) => !quiet && events.add(tag);
   function quietly(fn) {
     quiet = true;
-    fn();
-    quiet = false;
+    try { fn(); } finally { quiet = false; }
   }
 
   /* ---------- progress, remembered between visits ---------- */
@@ -52,9 +55,10 @@ export function createCourse({ page, store, lessons, engine, state, transport, o
   /* ---------- lesson panel ---------- */
 
   const nav = $('#steps');
+  nav.hidden = lessons.length < 2;
   lessons.forEach((l, i) => {
     nav.append(h('button', {
-      type: 'button', 'data-tip-title': `${i + 1}. ${l.title}`, 'data-tip': `Part: ${l.part}`,
+      type: 'button', class: i && l.part !== lessons[i - 1].part ? 'part-start' : null, 'data-tip-title': `${i + 1}. ${l.title}`, 'data-tip': `Part: ${l.part}`,
       'aria-label': `Lesson ${i + 1}: ${l.title}`, onclick: () => go(i),
     }, i + 1));
   });
@@ -75,16 +79,21 @@ export function createCourse({ page, store, lessons, engine, state, transport, o
     tasks = lesson.tasks.map((t) => ({ ...t, ok: false }));
 
     const last = index === lessons.length - 1;
-    $('#part').textContent = `${lesson.part} · Lesson ${index + 1} of ${lessons.length}`;
-    $('#title').textContent = lesson.title;
+    $('#part').replaceChildren(h('b', {}, lesson.part), lessons.length > 1 ? `Lesson ${index + 1} of ${lessons.length}` : '');
+    $('#title').replaceChildren(h('span', {}, lesson.title)); // a new element, so that it animates in
     $('#text').innerHTML = lesson.body;
+    if (welcome && index === 0) $('#text').prepend(h('div', { class: 'hello' }, h('h3', {}, welcome.title), h('p', {}, welcome.text), h('p', { class: 'small' }, welcome.small)));
+    explain($('#text'), !!engine.envs);
+    $('#recipes h3').textContent = lesson.recipesTitle ?? 'Recipes';
+    $('#try').hidden = !tasks.length;
     $('#recipes').hidden = !lesson.recipes;
     $('#why').textContent = '';
     for (const b of $('#recipes .options').children) b.setAttribute('aria-pressed', false);
     $('#tasks').replaceChildren(...tasks.map((t) => (t.el = h('li', {}, h('i', { 'aria-hidden': 'true' }), h('span', {}, t.text)))));
+    explain($('#tasks'), !!engine.envs);
     $('#prev').disabled = index === 0;
     $('#next').hidden = last && !nextPage;
-    $('#next').textContent = !last ? `Next: ${lessons[index + 1].title}` : nextPage ? `Next course: ${nextPage.name}` : '';
+    $('#next').textContent = !last ? `Next: ${lessons[index + 1].title}` : nextPage ? `Next${nextPage.id === 'lab' ? '' : ' course'}: ${nextPage.name}` : '';
     $('#lesson').scrollTop = 0;
     save();
     showProgress();
@@ -103,6 +112,9 @@ export function createCourse({ page, store, lessons, engine, state, transport, o
       t.el.classList.toggle('current', t === current);
     }
     $('#next').classList.toggle('ready', !current);
+    const ok = tasks.filter((t) => t.ok).length;
+    $('#tally').textContent = `${ok} of ${tasks.length}`;
+    $('#try').style.setProperty('--done', tasks.length ? ok / tasks.length : 0);
   }
 
   function check(onNote = false) {
@@ -138,6 +150,7 @@ export function createCourse({ page, store, lessons, engine, state, transport, o
         recipe = r;
         record(`recipe:${r.name}`);
         $('#why').textContent = r.why;
+        explain($('#why'), !!engine.envs);
         for (const b of $('#recipes .options').children) b.setAttribute('aria-pressed', b === e.currentTarget);
         check();
       },
@@ -187,19 +200,22 @@ export function createCourse({ page, store, lessons, engine, state, transport, o
 
   /* ---------- keyboard shortcuts ---------- */
 
-  addShortcut({ group: 'Listen', label: 'Play or stop', combo: 'Space', run: transport.toggle });
-  addShortcut({ group: 'Listen', label: 'Mute', combo: 'M', run: mute });
+  addShortcut({ group: 'Listen', label: 'Play or stop', combo: 'Space', run: transport.toggle, at: '#transport' });
+  addShortcut({ group: 'Listen', label: 'Mute', combo: 'M', run: mute, at: '#mute' });
   addShortcut({ group: 'Listen', label: 'Quieter', combo: '−', run: () => louder(-5), repeat: true });
   addShortcut({ group: 'Listen', label: 'Louder', combo: '=', run: () => louder(5), repeat: true });
-  addShortcut({ group: 'Lessons', label: 'Next', combo: 'N', run: () => $('#next').click(), when: () => !$('#next').hidden });
-  addShortcut({ group: 'Lessons', label: 'Back', combo: 'B', run: () => $('#prev').click(), when: () => !$('#prev').disabled });
-  PAGES.forEach((p, i) => addShortcut({ group: 'Lessons', label: `${p.name} course`, combo: `Shift+${i + 1}`, keys: ['Shift', i + 1], run: () => p.id !== page && (location.href = p.href) }));
-  const viewKey = (label, key, run) => addShortcut({ group: 'View', label, combo: `Shift+${key}`, keys: ['Shift', key], run });
-  viewKey('Waveform', 'W', () => toggleScreen('wave'));
-  viewKey('Harmonics', 'H', () => toggleScreen('spectrum'));
-  viewKey('Spectrogram', 'S', () => toggleScreen('spectrogram'));
-  viewKey('Screen layout', 'L', toggleLayout);
-  viewKey('Dark mode', 'D', toggleTheme);
+  addShortcut({ group: 'Lessons', label: 'Next', combo: 'N', run: () => $('#next').click(), when: () => !$('#next').hidden, at: '#next' });
+  addShortcut({ group: 'Lessons', label: 'Back', combo: 'B', run: () => $('#prev').click(), when: () => !$('#prev').disabled, at: '#prev' });
+  PAGES.forEach((p, i) => addShortcut({
+    group: 'Lessons', label: p.id === 'lab' ? p.name : `${p.name} course`, combo: `Shift+${i + 1}`, keys: ['Shift', i + 1], at: `#pages a:nth-child(${i + 1})`,
+    run: () => p.id !== page && setTimeout(() => (location.href = p.href), 150), // long enough to see it flash
+  }));
+  const viewKey = (label, key, at, run) => addShortcut({ group: 'View', label, combo: `Shift+${key}`, keys: ['Shift', key], at, run });
+  viewKey('Waveform', 'W', '[data-screen=wave]', () => toggleScreen('wave'));
+  viewKey('Harmonics', 'H', '[data-screen=spectrum]', () => toggleScreen('spectrum'));
+  viewKey('Spectrogram', 'S', '[data-screen=spectrogram]', () => toggleScreen('spectrogram'));
+  viewKey('Screen layout', 'L', '#layout', toggleLayout);
+  viewKey('Dark mode', 'D', '#theme', toggleTheme);
 
   /* ---------- the hint that points at what to do next ---------- */
 
@@ -227,25 +243,34 @@ export function createCourse({ page, store, lessons, engine, state, transport, o
   const wake = () => engine.ctx.state !== 'running' && engine.ctx.resume();
 
   // Call once the page's workspace exists.
-  function start(firstLabel) {
+  function start() {
     addEventListener('pointerdown', wake, true);
     addEventListener('keydown', wake, true);
     if (navigator.audioSession) navigator.audioSession.type = 'playback'; // sound on iPhone even with the silent switch on
 
-    const resumeAt = Math.max(0, lessons.findIndex((l) => l.id === saved.lesson));
-    $('#start').textContent = resumeAt ? `Continue: ${lessons[resumeAt].title}` : firstLabel;
-    $('#restart').hidden = !resumeAt;
-    $('#start').addEventListener('click', () => $('#welcome').close());
-    $('#restart').addEventListener('click', () => {
-      finished.clear();
-      go(0);
-      $('#welcome').close();
+    go(Math.max(0, lessons.findIndex((l) => l.id === saved.lesson)));
+
+    const playIntro = async () => {
+      $('#welcome').showModal(); // at once, so the page does not show first
+      const { intro } = await import('./intro.js');
+      await intro($('#welcome'));
+      view.introSeen = true;
+      saveView();
+    };
+    initSettings({
+      playIntro,
+      restart: lessons.length > 1 && (() => {
+        finished.clear();
+        go(0);
+      }),
     });
-    go(resumeAt);
-    $('#welcome').showModal();
+    midiIn.resume();
+    if (view.intro === 'always' || (view.intro === 'first' && !view.introSeen)) playIntro().then(offerMidi);
+    else offerMidi();
 
     let last = performance.now();
     requestAnimationFrame(function tick(t) {
+      requestAnimationFrame(tick); // first, so that an error in one frame cannot stop every screen and cable for good
       const dt = Math.min(0.05, (t - last) / 1000);
       last = t;
       frame(dt, lesson);
@@ -253,7 +278,6 @@ export function createCourse({ page, store, lessons, engine, state, transport, o
       const task = tasks.find((k) => !k.ok);
       onTask?.(task);
       placeCoach(task);
-      requestAnimationFrame(tick);
     });
   }
 

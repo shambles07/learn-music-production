@@ -1,6 +1,6 @@
 // Sound for the effects page: something to listen to, sent through a chain of effects.
 
-import { createMaster } from './master.js';
+import { createMaster, openAudio } from './master.js';
 import { createKit, UNITS } from './fx-units.js';
 import { renderSound, pluck } from './fx-dsp.js';
 
@@ -19,7 +19,7 @@ export const SOURCES = {
 const PLUCK_NOTE = 60;
 
 export class FxEngine extends EventTarget {
-  constructor(ctx = new AudioContext({ latencyHint: 'interactive' })) {
+  constructor(ctx = openAudio()) {
     super();
     this.ctx = ctx;
     this.master = createMaster(ctx);
@@ -38,7 +38,6 @@ export class FxEngine extends EventTarget {
     this.input.connect(this.send);
     this.out = kit.gain();
     this.out.connect(this.mix);
-    UNITS.crush.controls.divide.fmt = (v) => `${(ctx.sampleRate / Math.round(v) / 1000).toFixed(1)} kHz`;
     this.units = {};
     for (const [id, spec] of Object.entries(UNITS)) {
       this.units[id] = spec.build(kit);
@@ -108,12 +107,12 @@ export class FxEngine extends EventTarget {
   }
 
   // The keyboard plays plucked strings, as many at once as you like.
-  noteOn(note) {
+  noteOn(note, velocity = 127) {
     this.noteOff(note, true);
     const node = new AudioBufferSourceNode(this.ctx, {
       buffer: this.#buffer('pluck', (sr) => pluck(440 * 2 ** ((PLUCK_NOTE - 69) / 12), 3, sr)), playbackRate: 2 ** ((note - PLUCK_NOTE) / 12),
     });
-    const level = this.kit.gain(0.8);
+    const level = this.kit.gain((0.8 * velocity) / 127);
     node.connect(level).connect(this.input);
     node.start();
     this.voices.set(note, { node, level });

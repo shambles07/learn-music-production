@@ -26,6 +26,7 @@ const VERB_LEVEL = { room: 1.2, hall: 1.6, plate: 2.8, spring: 1.3 }; // set by 
 /* ---------- building blocks ---------- */
 
 export function createKit(ctx) {
+  UNITS.crush.controls.divide.fmt = (v) => `${(ctx.sampleRate / Math.round(v) / 1000).toFixed(1)} kHz`; // depends on the sound card
   const kit = {
     ctx,
     gain: (value = 1) => new GainNode(ctx, { gain: value }),

@@ -4,21 +4,24 @@ import { buildShell } from './shell.js';
 import { createCourse } from './course.js';
 import { createKeyboard } from './keyboard.js';
 import { Scopes } from './scopes.js';
+import { screens } from './view.js';
 import { MidiSynth, SOUND_NAMES } from './midi-synth.js';
 import * as midi from './midi-codec.js';
 import { MIDI_LESSONS } from './lessons-midi.js';
+import { midiStatus } from './settings.js';
+import { midiIn } from './midi-in.js';
 import { h, knob, choice, fitCanvas, css, waveColour, reducedMotion } from './ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 
+const welcome = {
+  title: 'The language every synth speaks',
+  text: 'One cable, a few bytes, sixteen instruments. See exactly what a keyboard says when you play it, and why gear from 1983 still understands your laptop.',
+  small: 'You can start here without the other courses. Turn your sound on.',
+};
 buildShell({
   page: 'midi',
   workspaces: [{ id: 'midi', label: 'MIDI workbench' }],
-  welcome: {
-    title: 'The language every synth speaks',
-    text: 'One cable, a few bytes, sixteen instruments. See exactly what a keyboard says when you play it, and why gear from 1983 still understands your laptop.',
-    small: 'You can start here without the other courses. Turn your sound on.',
-  },
 });
 
 /* ---------- controls ---------- */
@@ -46,7 +49,7 @@ const KNOB_CC = { 'knob.a': 74, 'knob.b': 20, 'knob.c': 21 };
 
 const engine = new MidiSynth(DEFAULTS);
 const keyboard = createKeyboard(engine);
-const scopes = new Scopes(engine, { wave: $('#wave'), spectrum: $('#spectrum'), spectrogram: $('#spectrogram') });
+const scopes = new Scopes(engine, screens());
 const controls = Object.fromEntries(Object.entries(CONTROLS).map(([key, spec]) => [key, (spec.options ? choice : knob)(key, spec, engine)]));
 const use = (...keys) => keys.map((k) => controls[k].el);
 const button = (key, label, onclick, cls = 'push') => h('button', { type: 'button', class: cls, 'data-key': key, onclick }, label);
@@ -106,6 +109,7 @@ const transportButtons = () => h('div', { class: 'pushes' },
   button('clock.stop', 'Stop', () => engine.stopClock()),
   button('clock.continue', 'Continue', () => engine.beat.on || engine.startClock(midi.CONTINUE)));
 
+const status = midiStatus();
 const plot = h('canvas', { class: 'screen plot', role: 'img', 'aria-label': 'A picture of what was just sent' });
 const say = h('p', { class: 'say' });
 let bends = []; // { t, cents }
@@ -160,6 +164,10 @@ const PANELS = {
       button('family.panic', 'All Notes Off', () => { keyboard.setHold(false); engine.send(midi.cc(1, 123, 0)); record('panic'); check(); }))),
   ],
   wire: () => [h('div', { class: 'bend-tools' }, use('wire.channels', 'wire.running', 'wire.speed'), button('wire.go', 'Send chord', sendChord)), plot, say],
+  yours: () => [
+    h('div', { class: 'rig' }, node('Your controller', 'plays'), wire('USB'), node('This page', 'listens on all 16 channels')),
+    card('Connection', status),
+  ],
   studio: () => [
     h('div', { class: 'rig' }, node('Laptop', 'today'), wire('USB'), node('MIDI interface', 'a small box'), wire('5-pin MIDI'), node('Synth', '1983')),
     card('On the laptop', h('div', { class: 'across' }, transportButtons(), h('div', { class: 'knobs' }, use('knob.a', 'clock.tempo')))),
@@ -257,6 +265,7 @@ function drawPacket() {
 const state = {
   p: (key) => engine.params[key],
   get playing() { return engine.active; },
+  connected: () => midiIn.names.length > 0,
   octave: () => [...notes].some((n) => notes.has(n + 12)),
 };
 let notes = new Set();
@@ -280,7 +289,7 @@ const transport = {
 };
 
 const { start, record, check } = createCourse({
-  page: 'midi', engine, state, transport, store: 'first-patch-midi', lessons: MIDI_LESSONS,
+  page: 'midi', welcome, engine, state, transport, store: 'first-patch-midi', lessons: MIDI_LESSONS,
   open(lesson) {
     current = lesson;
     const m = lesson.midi;
@@ -288,7 +297,8 @@ const { start, record, check } = createCourse({
     for (const [k, v] of Object.entries({ ...DEFAULTS, ...m.params })) engine.set(k, v);
     opening = false;
     engine.reset(m.listen, m.sounds);
-    if (m.panel === 'studio') engine.map[74] = 'cutoff';
+    engine.direct = m.panel === 'yours';
+    if (m.panel === 'studio' || m.panel === 'yours') engine.map[74] = 'cutoff';
     if (m.panel === 'bend') engine.parts[1].range = engine.params['bend.range'];
     notes = new Set();
     [log, bends, packet, wires, parts, targetRows, ticks, steps] = [[], [{ t: 0, cents: 0 }], null, [], {}, {}, [], []];
@@ -356,6 +366,12 @@ engine.addEventListener('change', ({ detail: d }) => {
     notes.add(d.note);
     record(`note:${d.note}`);
   }
+  if (d.type === 'device') {
+    const [status, , value] = d.bytes;
+    const kind = status >> 4;
+    if (kind === 0x9 && value) record(value < 50 ? 'soft' : value > 90 ? 'hard' : 'medium');
+    if (kind === 0xb || kind === 0xe) record('moved');
+  }
   if (d.type === 'learned') record(`learned:${d.target}`);
   if (d.type === 'moved') record(`moved:${d.target}`);
   if ((d.type === 'learned' || d.type === 'moved') && current.midi.panel === 'map') showMap();
@@ -374,4 +390,5 @@ function showStep(bytes = midi.pitchBend(1, midi.BEND_CENTRE)) {
   say.textContent = `Coarse byte ${bytes[2]}, fine byte ${bytes[1]}. Together: ${bytes[1] + bytes[2] * 128}. One step moves the pitch ${step < 1 ? step.toFixed(2) : step.toFixed(1)} cents.`;
 }
 
-start('Read your first message');
+midiIn.addEventListener('change', () => check());
+start();

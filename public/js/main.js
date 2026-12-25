@@ -1,4 +1,4 @@
-// The patching courses, Synthesis, Modulation and Modular: the same synth, taught with different lessons.
+// The patching pages: Synthesis, Modulation and Modular teach the same synth with different lessons, and Lab has none.
 
 import { buildShell } from './shell.js';
 import { createCourse } from './course.js';
@@ -7,9 +7,11 @@ import { Engine } from './engine.js';
 import { Rack } from './rack.js';
 import { Lab } from './lab.js';
 import { Scopes } from './scopes.js';
+import { screens } from './view.js';
 import { LESSONS, RECIPES, FULL } from './lessons.js';
 import { LFO_LESSONS, LFO_RECIPES } from './lessons-lfo.js';
 import { MODULAR_LESSONS, MODULAR_RECIPES } from './lessons-modular.js';
+import { LAB_LESSONS, LAB_RECIPES, createLab } from './lab-mode.js';
 import { toast, waveColour } from './ui.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -17,7 +19,7 @@ const $ = (sel) => document.querySelector(sel);
 const { page } = document.body.dataset;
 const course = {
   synth: {
-    store: 'first-patch', lessons: LESSONS, recipes: RECIPES, start: 'Start with a sine wave',
+    store: 'first-patch', lessons: LESSONS, recipes: RECIPES,
     welcome: {
       title: 'Build a synthesizer, one cable at a time',
       text: 'Start with the simplest sound there is. By the end you will have patched together a working synth, and you will know what every knob does.',
@@ -25,7 +27,7 @@ const course = {
     },
   },
   lfo: {
-    store: 'first-patch-lfo', lessons: LFO_LESSONS, recipes: LFO_RECIPES, start: 'Meet the LFO',
+    store: 'first-patch-lfo', lessons: LFO_LESSONS, recipes: LFO_RECIPES,
     welcome: {
       title: 'Make the knobs turn themselves',
       text: 'Vibrato, tremolo, wobble bass and computer bleeps are all one idea: a slow wave that moves a knob for you. That slow wave is an LFO.',
@@ -33,17 +35,18 @@ const course = {
     },
   },
   modular: {
-    store: 'first-patch-modular', lessons: MODULAR_LESSONS, recipes: MODULAR_RECIPES, start: 'Open the case',
+    store: 'first-patch-modular', lessons: MODULAR_LESSONS, recipes: MODULAR_RECIPES,
     welcome: {
       title: 'Any output, any input',
       text: 'Modular synths have no fixed route for the sound. Learn to read inputs and outputs, tell signals apart, keep time with a clock, and multiply one signal by another.',
       small: 'It helps to have finished Synthesis and Modulation first. Turn your sound on, and use headphones if you can.',
     },
   },
+  lab: { store: 'first-patch-lab-progress', lessons: LAB_LESSONS, recipes: LAB_RECIPES },
 }[page];
 
 buildShell({
-  page, welcome: course.welcome,
+  page,
   workspaces: [{ id: 'lab', label: 'Harmonics lab' }, { id: 'rack', label: 'Synthesizer' }],
 });
 
@@ -81,7 +84,7 @@ const transport = {
 };
 
 const { start, record, check } = createCourse({
-  page, engine, state, transport, store: course.store, lessons: course.lessons, recipes: course.recipes,
+  page, welcome: course.welcome, engine, state, transport, store: course.store, lessons: course.lessons, recipes: course.recipes,
   open(lesson) {
     pitched = new Set();
     state.notes = 0;
@@ -101,14 +104,15 @@ const { start, record, check } = createCourse({
     if (lesson.lab && lab.config) lab.close();
   },
   onRecipe(r) {
+    if (free) return free.start(r);
     engine.setPatch(r.cables ?? FULL);
     for (const [k, v] of Object.entries(r.params)) engine.set(k, v);
   },
   onTask: (task) => rack.setGhost(...(task?.cable ?? [])),
   frame(dt, lesson) {
-    const filter = lesson.rack && engine.filterInUse() ? { plan: engine.filterPlan(), fc: engine.cutoffHz() } : null;
+    const filter = lesson.rack && engine.filterInUse() ? { plan: engine.filterPlan(), fc: engine.cutoffHz(), peak: engine.cutoffPeak() } : null;
     // Two oscillators at once rarely share one harmonic series, so then the plain spectrum is drawn.
-    const two = !lesson.lab && state.fromHas('vco2.out') && engine.params['vco2.tune'] > 20;
+    const two = !lesson.lab && ((state.fromHas('vco2.out') && engine.params['vco2.tune'] > 20) || state.fromHas('crush.out'));
     scopes.tick(dt, lesson.lab ? lab.f0 : two ? null : engine.oscHz(), filter, waveColour(lesson.lab ? lab.colour : engine.params['vco.wave']));
     if (lesson.lab) {
       lab.tick();
@@ -123,7 +127,7 @@ const rack = new Rack($('#rack'), engine, (tag) => {
   record(tag);
   check();
 });
-const scopes = new Scopes(engine, { wave: $('#wave'), spectrum: $('#spectrum'), spectrogram: $('#spectrogram') });
+const scopes = new Scopes(engine, screens());
 
 // Runs after the course's own listener, which records knob and button changes.
 engine.addEventListener('change', ({ detail: d }) => {
@@ -156,4 +160,5 @@ engine.addEventListener('change', ({ detail: d }) => {
   check(d.type === 'note');
 });
 
-start(course.start);
+start();
+const free = page === 'lab' && createLab({ engine, rack, showKeyboard: (on) => { $('#keyboard').hidden = !on; } });

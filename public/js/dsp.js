@@ -8,8 +8,8 @@ export const ZERO_VOLT_NOTE = 48; // MIDI C3: the note that sends 0 V
 export const noteToVolts = (note) => (note - ZERO_VOLT_NOTE) / 12;
 export const noteToHz = (note) => 440 * 2 ** ((note - 69) / 12);
 
-export function hzToNoteName(hz) {
-  const n = Math.round(69 + 12 * Math.log2(hz / 440));
+export const hzToNoteName = (hz) => noteName(Math.round(69 + 12 * Math.log2(hz / 440)));
+export function noteName(n) {
   return NOTE_NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
 }
 
@@ -164,12 +164,28 @@ export function filterMagnitude(plan, f, fc) {
   return mag;
 }
 
+/* ---------- key tracking ---------- */
+
+// How a key tracker answers. x: volts above the pivot note (1 V = 1 octave).
+export function trackShape(shape, x) {
+  switch (shape) {
+    case 'line': return x;
+    case 'split': return x > -0.02 ? 1 : -1; // the pivot key itself belongs to the upper half
+    case 'vee': return Math.abs(x);
+  }
+  throw new Error(`Unknown tracking shape: ${shape}`);
+}
+
 /* ---------- knob scaling ---------- */
 
-export const toNorm = ({ min, max, log }, v) =>
-  log ? Math.log(v / min) / Math.log(max / min) : (v - min) / (max - min);
+// log: equal turns multiply. fine: zero is in the middle, and the turn is gentlest there.
+export const toNorm = ({ min, max, log, fine }, v) => {
+  if (fine) return (1 + Math.sign(v) * Math.sqrt(Math.abs(v) / max)) / 2;
+  return log ? Math.log(v / min) / Math.log(max / min) : (v - min) / (max - min);
+};
 
-export function fromNorm({ min, max, log }, n) {
+export function fromNorm({ min, max, log, fine }, n) {
   n = Math.min(1, Math.max(0, n));
+  if (fine) return max * (2 * n - 1) * Math.abs(2 * n - 1);
   return log ? min * (max / min) ** n : min + (max - min) * n;
 }
