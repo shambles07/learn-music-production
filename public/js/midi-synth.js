@@ -163,6 +163,24 @@ export class MidiSynth extends EventTarget {
     this.modSent = 0;
     this.parts = Object.fromEntries(listening.map((ch) => [ch, this.#part(SOUNDS[sounds[ch] ?? 0])]));
   }
+  // Everything that messages have set up, and putting it back.
+  setup() {
+    const parts = Object.entries(this.parts).map(([ch, p]) => [ch, { sound: SOUNDS.indexOf(p.sound), range: p.range, pressure: p.pressure, ...p.value }]);
+    return { map: this.map, parts: Object.fromEntries(parts) };
+  }
+  restore(saved) {
+    const targets = Object.keys(Object.values(this.parts)[0].value);
+    if (saved?.map) this.map = Object.fromEntries(Object.entries(saved.map).filter(([, t]) => targets.includes(t)));
+    for (const [ch, part] of Object.entries(this.parts)) {
+      const was = saved?.parts?.[ch] ?? {};
+      part.sound = SOUNDS[was.sound] ?? part.sound;
+      if (was.range >= 0 && was.range < 128) part.range = was.range;
+      for (const t of [...targets, 'pressure']) {
+        const wheel = t === 'vibrato' && this.map[1] === t; // it starts at the bottom again
+        if (was[t] >= 0 && was[t] <= 1 && !wheel) this.#move(part, t, was[t], this.now);
+      }
+    }
+  }
   #part(sound) {
     const { ctx } = this;
     const out = ctx.createGain();

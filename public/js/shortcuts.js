@@ -3,8 +3,8 @@
 // The piano owns most plain letters (A to L, W to P, Z and X), so actions use the free ones,
 // and anything about the view is Shift plus its initial.
 
-import { h } from './ui.js';
-import { view, saveView, toggleSolo } from './view.js';
+import { h, typing } from './ui.js';
+import { view, saveView, toggleSolo, closable } from './view.js';
 
 const $ = (sel) => document.querySelector(sel);
 const entries = [];
@@ -44,8 +44,8 @@ export const keyName = (key, tag = 'span') => h(tag, { 'data-letter': codeOf(key
 // keys: what to print, if not the combo. Without a label it works but is not listed. repeat: allow holding it down.
 // when(): is it available right now? listed(): does it belong in the list on this page and lesson?
 // at: the button that does the same, or its selector. It flashes too, its tooltip names the key, and holding Shift shows it.
-// inside: still works in this element when shortcuts are switched off.
-export function addShortcut({ group, label, combo = [], keys, run, when = () => true, listed = when, repeat = false, at, inside }) {
+// inside: still works in this element when shortcuts are switched off. always: also works while writing.
+export function addShortcut({ group, label, combo = [], keys, run, when = () => true, listed = when, repeat = false, at, inside, always = false }) {
   const combos = [combo].flat();
   const plain = !/\+./.test(combos[0] ?? '');
   keys ??= plain ? [combos[0]] : combos[0].split('+').map((k) => (k === 'Mod' ? MOD : k));
@@ -53,7 +53,7 @@ export function addShortcut({ group, label, combo = [], keys, run, when = () => 
   if (label) groups[group].append(row);
   const button = typeof at === 'string' ? $(at) : at;
   if (button && /^(Shift\+|\?)/.test(combos[0])) button.dataset.shift = keys.at(-1);
-  entries.push({ row, combos, keys, plain, run, when, listed, repeat, button, inside });
+  entries.push({ row, combos, keys, plain, run, when, listed, repeat, button, inside, always });
   return () => flash(row);
 }
 
@@ -150,6 +150,7 @@ export function initShortcuts() {
     show();
   };
   button.addEventListener('click', pin);
+  closable(panel, 'the list of shortcuts', () => { if (view.pinned) pin(); unpeek(); });
   addShortcut({ group: 'View', label: 'Pin this list', combo: ['?', 'Shift+K'], run: pin, at: button });
   addShortcut({ group: 'View', label: 'Close or cancel', keys: ['Esc'] });
   const focused = (label, keys, what) => addShortcut({ group: 'Whatever you reach with Tab', label, keys, listed: () => [...document.querySelectorAll(what)].some((el) => el.offsetWidth) });
@@ -159,7 +160,8 @@ export function initShortcuts() {
   focused('Reset a knob', ['Delete'], '.knob');
   focused('Pick up or plug in a cable', ['Enter'], '.jack');
   focused('Unplug a cable', ['Delete'], '.jack');
-  focused('Move a module', ['←', '→', '↑', '↓'], '.module');
+  focused('Move a module', ['←', '→', '↑', '↓'], '.bench .module');
+  focused('Rename a module', ['Enter'], '.bench .module');
   focused('Remove a module', ['Delete'], '.open-bench .module');
   show();
 
@@ -173,7 +175,7 @@ export function initShortcuts() {
 
   // While Shift is down, every button with a Shift shortcut shows its key. Mouse moves are checked as well,
   // because Shift can be pressed or let go while another window has the keyboard.
-  const shift = (e) => document.body.classList.toggle('shifting', view.shortcuts && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !$('#welcome').open);
+  const shift = (e) => document.body.classList.toggle('shifting', view.shortcuts && !typing() && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !$('#welcome').open);
   for (const type of ['keydown', 'keyup', 'pointermove']) addEventListener(type, shift, true);
   for (const type of ['blur', 'pagehide']) addEventListener(type, () => document.body.classList.remove('shifting'));
 
@@ -186,15 +188,16 @@ export function initShortcuts() {
   // Capture, so a focused button does not also react.
   addEventListener('keydown', (e) => {
     if (e.key === 'Tab') tabbing = true;
-    if ($('#welcome').open) return;
+    if (document.querySelector('dialog[open]')) return;
+    const writing = typing(); // then every key belongs to the text, except for the few that count always
     // An open settings panel closes by itself.
-    if (e.key === 'Escape') return void (document.querySelector(':popover-open') || closers.some((close) => close()));
+    if (e.key === 'Escape' && !writing) return void (document.querySelector(':popover-open') || closers.some((close) => close()));
     if (e.code === 'Space') {
       taken = false;
       if (tabbing && document.activeElement.matches('button')) return;
     }
     // The newest first: a digit answers the quiz before it does anything else.
-    const hit = entries.findLast((s) => s.run && s.combos.some((c) => pressed(c, e)) && works(s) && s.when());
+    const hit = entries.findLast((s) => s.run && (!writing || s.always) && s.combos.some((c) => pressed(c, e)) && works(s) && s.when());
     if (!hit) return;
     e.preventDefault();
     e.stopPropagation();

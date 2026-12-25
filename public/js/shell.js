@@ -1,7 +1,8 @@
 // The frame every page shares: header, lesson panel, screens, keyboard, settings and opening screen.
 
-import { h } from './ui.js';
+import { h, icon } from './ui.js';
 import { initView } from './view.js';
+import { showCables } from './cables.js';
 import { initShortcuts } from './shortcuts.js';
 
 export const PAGES = [
@@ -13,7 +14,6 @@ export const PAGES = [
   { id: 'lab', href: 'lab.html', name: 'Lab' },
 ];
 
-const icon = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`;
 const screen = (id, name, note, tip, label) => `
   <figure>
     <figcaption tabindex="0" data-tip-title="${name}" data-tip="${tip}"><b>${name}</b> <span>${note}</span></figcaption>
@@ -42,11 +42,13 @@ export function buildShell({ page, workspaces }) {
       <nav id="steps" aria-label="Lessons"></nav>
       <div id="tools">
         <div id="screens" role="group" aria-label="Screens">
-          ${screenButton('wave', 'Waveform')}${screenButton('spectrum', 'Harmonics')}${screenButton('spectrogram', 'Spectrogram')}
+          <button type="button" id="all-screens" aria-label="All screens" data-tip-title="Screens" data-tip="Show or hide all the screens at once. The letters next to this switch them one by one.">${icon('M2 4.5H18V14.5H2ZM5 11L7.5 7.5L10 11.5L12.5 8L15 11M7 17H13')}<span>Screens</span></button>
+          <div class="each">${screenButton('wave', 'Waveform')}${screenButton('spectrum', 'Harmonics')}${screenButton('spectrogram', 'Spectrogram')}</div>
           <button type="button" id="layout" aria-label="One screen on top" data-tip-title="Layout" data-tip="Switch between side by side and one screen on top. You can also drag the screens themselves.">${icon('M3 3H17V9H3ZM3 11.5H9V17H3ZM11.5 11.5H17V17H11.5Z')}</button>
         </div>
+        <button type="button" id="piano" aria-label="Piano keyboard" data-tip-title="Keyboard" data-tip="Show or hide the piano at the bottom. The computer keys play either way.">${icon('M2.5 4H17.5V16H2.5ZM7.5 11V16M12.5 11V16M6 4V11H9V4M11 4V11H14V4')}</button>
         <button type="button" id="theme" aria-label="Dark mode" data-tip-title="Dark mode" data-tip="Switch between light and dark.">${icon('M16 12.5A7 7 0 0 1 7.5 4A7 7 0 1 0 16 12.5Z')}</button>
-        <button type="button" id="settings-button" aria-label="Settings" popovertarget="settings" data-tip-title="Settings" data-tip="MIDI controller, opening screen, keyboard shortcuts, and starting a course over.">${icon('M3 5.5H9M13 5.5H17M3 10H5M9 10H17M3 14.5H11M15 14.5H17M9 5.5A2 2 0 1 0 13 5.5A2 2 0 1 0 9 5.5M5 10A2 2 0 1 0 9 10A2 2 0 1 0 5 10M11 14.5A2 2 0 1 0 15 14.5A2 2 0 1 0 11 14.5')}</button>
+        <button type="button" id="settings-button" aria-label="Settings" popovertarget="settings" data-tip-title="Settings" data-tip="Size of the interface, cables, MIDI controller, opening screen, keyboard shortcuts, and starting a course over.">${icon('M3 5.5H9M13 5.5H17M3 10H5M9 10H17M3 14.5H11M15 14.5H17M9 5.5A2 2 0 1 0 13 5.5A2 2 0 1 0 9 5.5M5 10A2 2 0 1 0 9 10A2 2 0 1 0 5 10M11 14.5A2 2 0 1 0 15 14.5A2 2 0 1 0 11 14.5')}</button>
         <button type="button" id="shortcuts-button" aria-label="Keyboard shortcuts" aria-controls="shortcuts">${icon('M2 5H18V15H2ZM5 8H6M8 8H9M11 8H12M14 8H15M5 10.2H6M8 10.2H9M11 10.2H12M14 10.2H15M6.5 12.6H13.5')}</button>
       </div>
       <div class="volume">
@@ -92,5 +94,6 @@ export function buildShell({ page, workspaces }) {
     </dialog>`;
   document.querySelector('#stage').prepend(...workspaces.map(({ id, label }) => h('section', { id, class: 'workspace', 'aria-label': label, hidden: true })));
   initView();
+  showCables();
   initShortcuts();
 }

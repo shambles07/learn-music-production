@@ -17,10 +17,49 @@ export function h(tag, props = {}, ...children) {
 export const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 export const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
+// The drawing inside a button. d: a path in a 20 by 20 square.
+export const icon = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`;
+export const CLOSE = 'M5.5 5.5L14.5 14.5M14.5 5.5L5.5 14.5';
+
+// Is someone writing here? Then keys are letters, not shortcuts or notes.
+export const typing = (el = document.activeElement) => !!el?.matches?.('textarea, input:not([type=range])');
+
+/* ---------- interface size ---------- */
+
+// The whole page can be drawn larger or smaller, with CSS zoom. Pointer positions and rectangles are in screen
+// pixels whatever the size, but lengths written to a style are not, so those have to be divided by ui.size.
+export const ui = { size: 1, rects: 1 };
+const media = new Map(); // the page is narrow sooner when everything on it is larger
+export function setSize(size) {
+  if (size === ui.size) return;
+  const { style } = document.documentElement;
+  style.zoom = size;
+  // Browsers do not agree on two things: Safari gives rectangles in the page's own, enlarged pixels, and does not
+  // enlarge 100vw. So measure both.
+  const probe = h('div', { style: 'position: absolute; visibility: hidden; width: 100px; height: 1px' });
+  document.body.append(probe);
+  Object.assign(ui, { size, rects: (size * 100) / probe.getBoundingClientRect().width });
+  probe.style.width = '100vw';
+  style.setProperty('--ui', (probe.getBoundingClientRect().width * ui.rects) / innerWidth);
+  probe.remove();
+  for (const sheet of document.styleSheets)
+    for (const rule of sheet.cssRules) {
+      if (!(rule instanceof CSSMediaRule) || !/\dpx/.test(media.get(rule) ?? rule.media.mediaText)) continue;
+      if (!media.has(rule)) media.set(rule, rule.media.mediaText);
+      rule.media.mediaText = media.get(rule).replace(/([\d.]+)px/g, (_, n) => `${n * size}px`);
+    }
+}
+export function rectOf(el) {
+  const r = el.getBoundingClientRect();
+  return ui.rects === 1 ? r : new DOMRect(...[r.x, r.y, r.width, r.height].map((v) => v * ui.rects));
+}
+export const pageWidth = () => innerWidth / ui.size;
+export const narrow = () => pageWidth() <= 920; // the page is one column, and scrolls
+
 // Size a canvas to its box at device resolution and return a context in CSS pixels.
-// Resizing wipes a canvas; keep: stretch the old picture to the new size instead.
-export function fitCanvas(canvas, keep = false) {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+// Resizing wipes a canvas; keep: stretch the old picture to the new size instead. zoom: how much a transform enlarges it.
+export function fitCanvas(canvas, keep = false, zoom = 1) {
+  const dpr = Math.min((window.devicePixelRatio || 1) * ui.size, 2.5) * zoom;
   const w = canvas.clientWidth;
   const ht = canvas.clientHeight;
   const pw = Math.round(w * dpr);
@@ -183,6 +222,23 @@ export function choice(key, spec, engine) {
   return { el, show };
 }
 
+// A switch for something that is only on or off.
+export function toggle(key, spec, engine) {
+  const on = () => engine.params[key] === 'on';
+  const el = h('button', {
+    type: 'button', class: 'switch', role: 'switch', 'data-key': key, 'data-tip-title': spec.label, 'data-tip': spec.tip,
+    onclick: () => engine.set(key, on() ? 'off' : 'on'),
+  }, h('span', { class: 'label' }, spec.label), h('i'));
+  return { el, show: () => el.setAttribute('aria-checked', on()) };
+}
+
+// Saved settings may be from an older version, or edited by hand. Keep only what the controls can still show.
+export const knownParams = (params, specOf) => Object.fromEntries(Object.entries(params ?? {}).filter(([key, v]) => {
+  const spec = specOf(key);
+  if (spec?.options) return spec.options.some(([o]) => o === v);
+  return spec && Number.isFinite(v) && v >= Math.min(spec.min, spec.max) && v <= Math.max(spec.min, spec.max);
+}));
+
 /* ---------- tooltips ---------- */
 
 // Anything with a tip, or with a shortcut to name. A button that opens a panel shows that instead.
@@ -203,7 +259,7 @@ export function initTooltips() {
     tip.hidden = true;
   };
   const show = (el) => {
-    if (document.body.matches('.turning, .patching, .sizing, .moving')) return;
+    if ((typing() && el.contains(document.activeElement)) || document.body.matches('.turning, .patching, .sizing, .moving')) return;
     owner = el;
     title.textContent = el.dataset.tipTitle ?? '';
     body.textContent = [el.dataset.tip, el.dataset.keys && `Shortcut: ${el.dataset.keys}.`].filter(Boolean).join(' ');
@@ -211,11 +267,11 @@ export function initTooltips() {
     else delete tip.dataset.stage;
     tip.hidden = false;
     el.setAttribute('aria-describedby', 'tooltip');
-    const r = el.getBoundingClientRect();
-    const t = tip.getBoundingClientRect();
+    const r = rectOf(el);
+    const t = rectOf(tip);
     const above = r.top - t.height - 10;
-    tip.style.left = `${Math.max(8, Math.min(innerWidth - t.width - 8, r.left + r.width / 2 - t.width / 2))}px`;
-    tip.style.top = `${above > 8 ? above : Math.min(innerHeight - t.height - 8, r.bottom + 10)}px`;
+    tip.style.left = `${Math.max(8, Math.min(innerWidth - t.width - 8, r.left + r.width / 2 - t.width / 2)) / ui.size}px`;
+    tip.style.top = `${(above > 8 ? above : Math.min(innerHeight - t.height - 8, r.bottom + 10)) / ui.size}px`;
   };
 
   document.addEventListener('pointerover', (e) => {

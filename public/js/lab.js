@@ -1,7 +1,7 @@
 // The harmonics lab: build waves out of sine waves before touching a synthesizer.
 
 import { harmonicAmp, sumHarmonics, hzToNoteName } from './dsp.js';
-import { h, fitCanvas, css, waveIcon, waveColour, onWheel } from './ui.js';
+import { h, fitCanvas, css, waveIcon, waveColour, onWheel, rectOf } from './ui.js';
 import { EarTest } from './ear-test.js';
 
 const MIN_HZ = 55;
@@ -49,7 +49,8 @@ export class Lab {
 
   /* ---------- lesson setup ---------- */
 
-  open(config) {
+  // bench: what snapshot() gave, to carry on from there
+  open(config, bench) {
     this.config = config;
     this.canvas.classList.toggle('draggable', !!config.drag);
     this.amp.el.hidden = !config.drag;
@@ -64,6 +65,16 @@ export class Lab {
     this.bars.replaceChildren(...(config.bars ? Array.from({ length: config.bars }, (_, i) => this.#bar(i)) : []));
     this.ear.reset();
     this.reset();
+    const { f0, level, used, solo, wave, amps } = bench ?? {};
+    if (amps?.length !== this.amps.length || ![f0, level, used, solo, ...amps].every(Number.isFinite) || amps.some((a) => Math.abs(a) > 1)) return;
+    Object.assign(this, { used, solo, amps, wave: WAVES.some(([w]) => w === wave) ? wave : null });
+    this.setHz(f0);
+    this.setAmp(level);
+  }
+  // Nothing during the ear test, which borrows all of this for its mystery waves.
+  snapshot() {
+    const { f0, level, used, solo, wave, amps } = this;
+    return this.ear.active ? null : { f0, level, used, solo, wave, amps };
   }
   close() {
     this.ear.leave();
@@ -95,11 +106,11 @@ export class Lab {
     const paint = (e) => {
       const wells = [...this.bars.querySelectorAll('.well')];
       const i = wells.findIndex((w) => {
-        const r = w.parentElement.getBoundingClientRect();
+        const r = rectOf(w.parentElement);
         return e.clientX >= r.left && e.clientX < r.right;
       });
       if (i < 0) return;
-      const r = wells[i].getBoundingClientRect();
+      const r = rectOf(wells[i]);
       const v = (r.bottom - e.clientY) / r.height;
       this.setBar(i, v < 0.04 ? 0 : v);
     };

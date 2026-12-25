@@ -2,7 +2,7 @@
 // The engine only needs noteOn(note), noteOff(note) and `held`, a list of sounding notes.
 // If it also has bend(-1..1) and mod(0..1), the pitch and modulation wheels can be shown.
 
-import { h, onWheel, reducedMotion, toast } from './ui.js';
+import { h, onWheel, reducedMotion, toast, typing, ui } from './ui.js';
 import { addShortcut, keyName } from './shortcuts.js';
 import { view, saveView, KEY_COUNTS } from './view.js';
 import { playFrom } from './midi-in.js';
@@ -87,14 +87,14 @@ export function createKeyboard(engine) {
   $('#more').addEventListener('click', () => resizeKeys(1));
   buildKeys();
 
-  const playable = () => !$('#keyboard').hidden && !$('#welcome').open;
+  const playable = () => !$('#keyboard').hidden && !$('dialog[open]');
   // With shortcuts switched off, the letters still play once the piano itself is focused.
   const listening = () => playable() && (view.shortcuts || document.activeElement === $('#keys'));
   const rows = { group: 'Play the keys', when: playable, inside: $('#keys') };
   const played = addShortcut({ ...rows, label: 'White notes', keys: ['A', '…', ';'] });
   const playedBlack = addShortcut({ ...rows, label: 'Black notes', keys: ['W', '…', 'P'] });
   addEventListener('keydown', (e) => {
-    if (!listening() || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!listening() || typing() || e.metaKey || e.ctrlKey || e.altKey) return;
     const n = KEY_CODES.indexOf(e.code);
     // Firefox starts a search on the quote key, next to the last note, and would then swallow the rest of the tune.
     if (n >= 0 || e.code === 'Quote') e.preventDefault();
@@ -178,7 +178,7 @@ export function createKeyboard(engine) {
       el.setPointerCapture(e.pointerId);
       document.body.classList.add('turning');
       const from = { y: e.clientY, at };
-      const travel = Math.max(40, el.clientHeight - 16) / (1 - min);
+      const travel = (Math.max(40, el.clientHeight - 16) * ui.size) / (1 - min);
       const drag = (m) => set(from.at + (from.y - m.clientY) / travel);
       el.addEventListener('pointermove', drag);
       el.addEventListener('lostpointercapture', () => {

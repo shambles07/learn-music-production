@@ -6,7 +6,7 @@ import { CLEAN as PLAIN } from './lessons-lfo.js';
 
 // Every lesson starts from here, so nothing is left over from the lesson before.
 export const CLEAN = {
-  ...PLAIN, 'vco2.wave': 'sine', 'vco2.tune': 220, 'clock.tempo': 120, 'vcf.cutoff': 1500,
+  ...PLAIN, 'vco2.restart': 'off', 'vco2.wave': 'sine', 'vco2.tune': 220, 'clock.tempo': 120, 'vcf.cutoff': 1500,
   ...Object.fromEntries([0, 3, 7, 12, 10, 7, 3, 5].map((v, i) => [`seq.s${i + 1}`, v])),
 };
 const rack = (modules, cables, params = {}) => ({ modules, cables, params: { ...CLEAN, ...params } });
@@ -211,7 +211,7 @@ export const MODULAR_LESSONS = [
   },
   {
     id: 'play-modular', part: 'Play', title: 'Patch without a map',
-    rack: rack(['vco', 'vco2', 'ring', 'vcf', 'vca', 'out', 'clock', 'seq', 'lfo', 'atv', 'offset', 'keys', 'wheels', 'env'], [...FILTERED]),
+    rack: rack(['vco', 'vco2', 'ring', 'vcf', 'vca', 'out', 'clock', 'seq', 'lfo', 'atv', 'offset', 'keys', 'wheels', 'env', 'restart'], [...FILTERED]),
     recipes: true,
     body: `
       <p>There is no correct patch. Any output may go to any input that accepts it, and the most interesting sounds often come from a connection nobody planned.</p>

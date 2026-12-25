@@ -9,7 +9,7 @@ import { Scopes } from './scopes.js';
 import { screens } from './view.js';
 import * as views from './fx-views.js';
 import { FX_LESSONS, FX_RECIPES, BOARD } from './lessons-fx.js';
-import { h, knob, choice, waveColour } from './ui.js';
+import { h, knob, choice, knownParams, waveColour } from './ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -30,6 +30,7 @@ const defaults = { ...engine.params };
 
 let shown = [];                       // the pictures of this lesson
 let board = { order: BOARD, on: [] }; // the pedalboard
+let spots;                            // where the speaker and the listener stand in the room
 
 // What lesson tasks can ask about. See lessons-fx.js.
 const state = {
@@ -44,8 +45,8 @@ const state = {
 
 const play = h('button', { type: 'button', class: 'play', 'data-key': 'src.play', 'aria-pressed': false, onclick: () => engine.setPlaying(!engine.playing) }, 'Play');
 const clap = h('button', { type: 'button', class: 'play clap', 'data-key': 'src.clap', onclick: () => engine.clap() }, 'Clap');
-const controls = {}; // key -> { el, show }
-const make = (key, spec) => (controls[key] = (spec.options ? choice : knob)(key, spec, engine));
+const controls = {}; // key -> { el, show, spec }
+const make = (key, spec) => (controls[key] = { ...(spec.options ? choice : knob)(key, spec, engine), spec });
 
 const source = make('src.kind', { label: 'Sound', options: Object.entries(SOURCES).map(([id, s]) => [id, s.label, s.tip]) });
 const sourceButtons = Object.fromEntries(Object.keys(SOURCES).map((id, i) => [id, source.el.querySelectorAll('button')[i]]));
@@ -139,8 +140,8 @@ const transport = {
 
 const { start, record, check } = createCourse({
   page: 'fx', welcome, engine, state, transport, store: 'first-patch-fx', lessons: FX_LESSONS, recipes: FX_RECIPES,
-  open({ fx }) {
-    for (const [k, v] of Object.entries({ ...defaults, ...fx.params, 'src.kind': fx.kind })) engine.set(k, v);
+  open({ fx }, bench) {
+    for (const [k, v] of Object.entries({ ...defaults, ...fx.params, 'src.kind': fx.kind, ...knownParams(bench?.params, (key) => controls[key]?.spec) })) engine.set(k, v);
     Object.assign(state, { strikes: 0, hardest: 0 });
     for (const [id, b] of Object.entries(sourceButtons)) b.hidden = !fx.kinds.includes(id);
     clap.hidden = !fx.clap;
@@ -149,14 +150,17 @@ const { start, record, check } = createCourse({
     const bar = h('div', { class: 'source' }, play, clap, source.el);
     let content;
     if (fx.board) {
-      board = { order: BOARD, on: ['drive', 'verb'] };
+      const was = bench?.board;
+      const whole = Array.isArray(was?.order) && Array.isArray(was.on) && [...was.order].sort().join() === [...BOARD].sort().join();
+      board = whole ? was : { order: BOARD, on: ['drive', 'verb'] };
       content = [bar, showBoard()];
     } else {
       const unit = engine.units[fx.unit];
       engine.setChain([fx.unit]);
+      spots = views.roomSpots(bench?.spots);
       const maker = {
         lanes: () => views.lanes(engine, unit, { ...fx, staged: !!UNITS[fx.unit].flow.through }), response: () => views.response(engine, unit), curve: () => views.curve(engine, unit),
-        stereo: () => views.stereo(engine), room: () => views.room(engine, unit), plate: () => views.plate(engine), spring: () => views.spring(engine, unit),
+        stereo: () => views.stereo(engine), room: () => views.room(engine, unit, spots), plate: () => views.plate(engine), spring: () => views.spring(engine, unit),
       };
       shown = fx.views.map((v) => maker[v]());
       content = [bar, h('div', { class: 'study' }, flowChart(UNITS[fx.unit].flow), card(fx.unit)), h('div', { class: `views v-${fx.views.join('-')}` }, shown.map((v) => v.el))];
@@ -171,6 +175,7 @@ const { start, record, check } = createCourse({
     for (const v of shown) v.close?.();
     shown = [];
   },
+  snapshot: ({ fx }) => ({ params: engine.params, ...(fx.board ? { board } : { spots }) }),
   onRecipe(r) {
     for (const [k, v] of Object.entries({ ...defaults, ...r.params, 'src.kind': r.kind })) engine.set(k, v);
     board = { order: r.order ?? BOARD, on: r.on };

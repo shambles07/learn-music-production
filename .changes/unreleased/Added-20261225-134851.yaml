@@ -1,0 +1,3 @@
+kind: Added
+body: Oscillators have a Restart on key switch, which starts the wave from the beginning of its cycle with every key you press.
+time: 2026-12-25T13:48:51.723573-06:00

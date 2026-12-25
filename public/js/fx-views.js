@@ -1,6 +1,6 @@
 // The pictures on the effects page. Each view is { el, tick(dt) } and may have close().
 
-import { h, fitCanvas, css, reducedMotion } from './ui.js';
+import { h, fitCanvas, css, reducedMotion, rectOf, ui } from './ui.js';
 import { roomEchoes } from './fx-dsp.js';
 
 const COPY_COLOURS = ['#4cc9f0', '#7ee0a8', '#d79bff'];
@@ -312,7 +312,14 @@ export function stereo(engine) {
 
 /* ---------- room: sound spreading and bouncing, slowed down ---------- */
 
-export function room(engine, unit) {
+// Fractions of the room. saved: where they were left, if that still makes sense.
+export const roomSpots = (saved) => Object.fromEntries(Object.entries({ from: { x: 0.2, y: 0.5 }, to: { x: 0.75, y: 0.6 } }).map(([who, at]) => {
+  const { x, y } = saved?.[who] ?? {};
+  return [who, x > 0 && x < 1 && y > 0 && y < 1 ? { x, y } : at];
+}));
+
+// spots: { from, to }, kept up to date as they are dragged
+export function room(engine, unit, spots) {
   const plan = canvas('Plan of the room, with sound waves spreading from the speaker');
   const chart = canvas('When each echo arrives', 'chart');
   const handles = [['from', 'Speaker', '🔊'], ['to', 'Listener', '👂']].map(([who, name, icon]) => {
@@ -320,7 +327,7 @@ export function room(engine, unit) {
       type: 'button', class: 'spot', 'data-key': `room.${who}`, 'aria-label': `${name}. Drag, or use the arrow keys, to move`,
       'data-tip-title': name, 'data-tip': 'Drag to move it around the room.',
     }, icon);
-    const at = { ...{ from: { x: 0.2, y: 0.5 }, to: { x: 0.75, y: 0.6 } }[who] };
+    const at = spots[who];
     const move = (x, y) => {
       at.x = Math.min(0.96, Math.max(0.04, x));
       at.y = Math.min(0.93, Math.max(0.07, y));
@@ -332,8 +339,8 @@ export function room(engine, unit) {
       b.setPointerCapture(e.pointerId);
       document.body.classList.add('turning');
       const drag = (m) => move((m.clientX - floor.left) / floor.width, (m.clientY - floor.top) / floor.height);
-      const box = plan.getBoundingClientRect();
-      const floor = { left: box.left + view.x, top: box.top + view.y, width: view.w, height: view.h };
+      const box = rectOf(plan);
+      const floor = { left: box.left + view.x * ui.size, top: box.top + view.y * ui.size, width: view.w * ui.size, height: view.h * ui.size };
       b.addEventListener('pointermove', drag);
       b.addEventListener('lostpointercapture', () => {
         b.removeEventListener('pointermove', drag);
@@ -476,7 +483,7 @@ export function plate(engine) {
     engine.strike('plate', strength * 0.5);
   };
   el.addEventListener('pointerdown', (e) => {
-    const r = el.getBoundingClientRect();
+    const r = rectOf(el);
     knock((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, 1);
   });
   el.addEventListener('keydown', (e) => {
@@ -548,7 +555,7 @@ export function spring(engine, unit) {
     el.focus({ preventScroll: true });
     el.setPointerCapture(e.pointerId);
     document.body.classList.add('turning');
-    const r = el.getBoundingClientRect();
+    const r = rectOf(el);
     const zoom = r.width / el.clientWidth;
     const local = (m) => ({ px: (m.clientX - r.left) / zoom, py: (m.clientY - r.top) / zoom });
     const p = local(e);

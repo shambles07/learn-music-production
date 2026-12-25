@@ -10,7 +10,7 @@ import * as midi from './midi-codec.js';
 import { MIDI_LESSONS } from './lessons-midi.js';
 import { midiStatus } from './settings.js';
 import { midiIn } from './midi-in.js';
-import { h, knob, choice, fitCanvas, css, waveColour, reducedMotion } from './ui.js';
+import { h, knob, choice, knownParams, fitCanvas, css, waveColour, reducedMotion } from './ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -290,16 +290,17 @@ const transport = {
 
 const { start, record, check } = createCourse({
   page: 'midi', welcome, engine, state, transport, store: 'first-patch-midi', lessons: MIDI_LESSONS,
-  open(lesson) {
+  open(lesson, bench) {
     current = lesson;
     const m = lesson.midi;
     opening = true;
-    for (const [k, v] of Object.entries({ ...DEFAULTS, ...m.params })) engine.set(k, v);
+    for (const [k, v] of Object.entries({ ...DEFAULTS, ...m.params, ...knownParams(bench?.params, (key) => CONTROLS[key]) })) engine.set(k, v);
     opening = false;
     engine.reset(m.listen, m.sounds);
     engine.direct = { yours: 'all', map: 'knobs' }[m.panel];
     if (m.panel === 'studio' || m.panel === 'yours') engine.map[74] = 'cutoff';
     if (m.panel === 'bend') engine.parts[1].range = engine.params['bend.range'];
+    engine.restore(bench?.setup);
     notes = new Set();
     [log, bends, packet, wires, parts, targetRows, ticks, steps] = [[], [{ t: 0, cents: 0 }], null, [], {}, {}, [], []];
     say.textContent = '';
@@ -318,6 +319,7 @@ const { start, record, check } = createCourse({
     engine.allNotesOff();
     engine.stopClock();
   },
+  snapshot: () => ({ params: engine.params, setup: engine.setup() }),
   frame(dt) {
     if (fresh) showLog();
     const { panel } = current.midi;

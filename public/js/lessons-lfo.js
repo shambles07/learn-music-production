@@ -19,7 +19,7 @@ export const CLEAN = {
   'vco.wave': 'sawtooth', 'vco.tune': 130.813, 'vco.width': 0.5, 'atv.amt1': 0, 'atv.amt2': 0, 'atv.offset1': 0, 'atv.offset2': 0,
   'vcf.mode': 'lowpass', 'vcf.slope': 24, 'vcf.cutoff': 1200, 'vcf.res': 0.1, 'vcf.amt': 0, 'vcf.lfoamt': 0, 'vcf.track': 0,
   'vca.level': 0.8, 'vca2.level': 1,
-  'lfo.shape': 'sine', 'lfo.rate': 5, 'lfo.width': 0.5, 'lfo.slew': 0, 'lfo.phase': 0, 'lfo.retrig': 'off',
+  'lfo.shape': 'sine', 'lfo.rate': 5, 'lfo.width': 0.5, 'lfo.slew': 0, 'lfo.phase': 0, 'lfo.retrig': 'off', 'vco.restart': 'off',
   ...env('env', 'ADSR', 0.01, 0.3, 0.85, 0.25), ...env('fenv', 'ADSR', 0.004, 0.4, 0.3, 0.3),
 };
 const rack = (modules, cables, params = {}) => ({ modules, cables, params: { ...CLEAN, ...params } });
@@ -198,7 +198,7 @@ export const LFO_LESSONS = [
   },
   {
     id: 'play-lfo', part: 'Play', title: 'Everything moves',
-    rack: rack([...ALL, 'atv', 'offset', 'vca2'], FULL),
+    rack: rack([...ALL, 'atv', 'offset', 'vca2', 'restart'], FULL),
     recipes: true,
     body: `
       <p>You now have two ways to bring a patch to life:</p>

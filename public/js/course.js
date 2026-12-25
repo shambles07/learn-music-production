@@ -1,9 +1,9 @@
 // How a course runs, whatever it teaches: lessons, tasks, saved progress, hints, volume, start-up.
 
-import { h, initTooltips, toast, clearToast } from './ui.js';
+import { h, initTooltips, toast, clearToast, rectOf, ui } from './ui.js';
 import { PAGES } from './shell.js';
 import { addShortcut } from './shortcuts.js';
-import { view, saveView, toggleScreen, toggleLayout, toggleTheme } from './view.js';
+import { view, saveView, toggleScreen, toggleScreens, toggleKeyboard, toggleLayout, toggleTheme } from './view.js';
 import { explain } from './glossary.js';
 import { initSettings, offerMidi } from './settings.js';
 import { midiIn } from './midi-in.js';
@@ -12,11 +12,12 @@ const $ = (sel) => document.querySelector(sel);
 
 // page: id in PAGES   store: where progress is kept   lessons: the course
 // state: what a task's done(s) can look at (seen and count are added here)
-// open(lesson) / close(lesson): set up and clear away the page's own workspace
+// open(lesson, bench) / close(lesson): set up and clear away the page's own workspace
+// snapshot(lesson): what the learner has made of that workspace. After a reload, open() gets it back as bench
 // transport: { playing(), toggle() }, what Space and the Play button do
 // frame(dt, lesson): draw   recipes: buttons for lessons that ask for them   onRecipe(recipe): load one
 // welcome: { title, text, small }, shown above the first lesson
-export function createCourse({ page, welcome, store, lessons, engine, state, transport, open, close, frame, recipes = [], onRecipe, onTask }) {
+export function createCourse({ page, welcome, store, lessons, engine, state, transport, open, close, snapshot, frame, recipes = [], onRecipe, onTask }) {
   const tooltips = initTooltips();
   const nextPage = PAGES[PAGES.findIndex((p) => p.id === page) + 1];
   let lesson = lessons[0];
@@ -56,44 +57,61 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
     }
   };
 
+  // The lesson in progress has its own place, so that a tab left open cannot undo what another one finished.
+  const unfinished = `${store}-now`;
+  const pack = () => JSON.stringify({ lesson: lesson.id, ticked: tasks.filter((t) => t.ok).map((t) => t.text), events: [...events], recipe: recipe?.name, bench: snapshot(lesson) });
+  let packed;
+  function keep() {
+    const now = pack();
+    if (now === packed) return;
+    try { localStorage.setItem(unfinished, (packed = now)); } catch { /* private browsing: not kept */ }
+  }
+  function unpack(id) {
+    try {
+      const was = JSON.parse(localStorage.getItem(unfinished));
+      return was?.lesson === id && Array.isArray(was.ticked) && Array.isArray(was.events) ? was : null;
+    } catch {
+      return null;
+    }
+  }
+
   /* ---------- lesson panel ---------- */
 
   const nav = $('#steps');
   nav.hidden = lessons.length < 2;
   lessons.forEach((l, i) => {
     nav.append(h('button', {
-      type: 'button', class: i && l.part !== lessons[i - 1].part ? 'part-start' : null, 'data-tip-title': `${i + 1}. ${l.title}`, 'data-tip': `Part: ${l.part}`, onclick: () => go(i),
+      type: 'button', class: i && l.part !== lessons[i - 1].part ? 'part-start' : null, 'data-tip-title': `${i + 1}. ${l.title}`, onclick: () => go(i),
     }, i + 1));
   });
 
-  function go(index) {
+  // was: how this lesson was left, when the page is opened again
+  function go(index, was) {
     const next = lessons[index];
     if (!next) return;
     clearToast();
     quietly(() => {
       close(lesson);
       lesson = next;
-      events = new Set();
-      recipe = null;
-      open(lesson);
+      events = new Set(was?.events);
+      open(lesson, was?.bench);
     });
     // A choice that is already showing counts as tried.
     for (const [key, v] of Object.entries(engine.params)) if (typeof v === 'string') events.add(`${key}:${v}`);
-    tasks = lesson.tasks.map((t) => ({ ...t, ok: false }));
+    tasks = lesson.tasks.map((t) => ({ ...t, ok: !!was?.ticked.includes(t.text) }));
 
     const last = index === lessons.length - 1;
     $('#part').replaceChildren(h('b', {}, lesson.part), lessons.length > 1 ? `Lesson ${index + 1} of ${lessons.length}` : '');
     $('#title').replaceChildren(h('span', {}, lesson.title)); // a new element, so that it animates in
     $('#text').innerHTML = lesson.body;
     if (welcome && index === 0) $('#text').prepend(h('div', { class: 'hello' }, h('h3', {}, welcome.title), h('p', {}, welcome.text), h('p', { class: 'small' }, welcome.small)));
-    explain($('#text'), !!engine.envs);
+    explain($('#text'), !!engine.units?.env);
     $('#recipes h3').textContent = lesson.recipesTitle ?? 'Recipes';
     $('#try').hidden = !tasks.length;
     $('#recipes').hidden = !lesson.recipes;
-    $('#why').textContent = '';
-    for (const b of $('#recipes .options').children) b.setAttribute('aria-pressed', false);
+    showRecipe(recipes.find((r) => r.name === was?.recipe));
     $('#tasks').replaceChildren(...tasks.map((t) => (t.el = h('li', {}, h('i', { 'aria-hidden': 'true' }), h('span', {}, t.text)))));
-    explain($('#tasks'), !!engine.envs);
+    explain($('#tasks'), !!engine.units?.env);
     $('#prev').disabled = index === 0;
     $('#next').hidden = last && !nextPage;
     $('#next').textContent = !last ? `Next: ${lessons[index + 1].title}` : nextPage ? `Next${nextPage.id === 'lab' ? '' : ' course'}: ${nextPage.name}` : '';
@@ -107,6 +125,7 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
     [...nav.children].forEach((b, i) => {
       const done = finished.has(lessons[i].id);
       b.classList.toggle('done', done);
+      b.dataset.tip = i === index ? 'Click to start this lesson again.' : `Part: ${lessons[i].part}`;
       b.setAttribute('aria-label', `Lesson ${i + 1}: ${lessons[i].title}${done ? ', done' : ''}`);
       if (i === index) b.setAttribute('aria-current', 'step');
       else b.removeAttribute('aria-current');
@@ -147,16 +166,19 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
     else go(lessons.indexOf(lesson) + 1);
   });
 
+  function showRecipe(r = null) {
+    recipe = r;
+    $('#why').textContent = r?.why ?? '';
+    explain($('#why'), !!engine.units?.env);
+    [...$('#recipes .options').children].forEach((b, i) => b.setAttribute('aria-pressed', recipes[i] === r));
+  }
   for (const r of recipes) {
     $('#recipes .options').append(h('button', {
       type: 'button',
-      onclick: (e) => {
+      onclick() {
         quietly(() => onRecipe(r));
-        recipe = r;
         record(`recipe:${r.name}`);
-        $('#why').textContent = r.why;
-        explain($('#why'), !!engine.envs);
-        for (const b of $('#recipes .options').children) b.setAttribute('aria-pressed', b === e.currentTarget);
+        showRecipe(r);
         check();
       },
     }, r.name));
@@ -225,10 +247,12 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
     run: () => p.id !== page && setTimeout(() => (location.href = p.href), 150), // long enough to see it flash
   }));
   const viewKey = (label, key, at, run) => addShortcut({ group: 'View', label, combo: `Shift+${key}`, at, run });
+  viewKey('All screens', 'V', '#all-screens', toggleScreens);
   viewKey('Waveform', 'W', '[data-screen=wave]', () => toggleScreen('wave'));
   viewKey('Harmonics', 'H', '[data-screen=spectrum]', () => toggleScreen('spectrum'));
   viewKey('Spectrogram', 'S', '[data-screen=spectrogram]', () => toggleScreen('spectrogram'));
   viewKey('Screen layout', 'L', '#layout', toggleLayout);
+  addShortcut({ group: 'View', label: 'Piano keyboard', combo: 'Shift+P', at: '#piano', run: toggleKeyboard, when: () => !$('#keyboard').hidden });
   viewKey('Dark mode', 'D', '#theme', toggleTheme);
 
   /* ---------- the hint that points at what to do next ---------- */
@@ -243,24 +267,24 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
     const panel = target?.closest('.workspace, .bench-view');
     if (task !== pointed && target) {
       pointed = task;
-      const [a, b] = [target, panel].map((el) => el?.getBoundingClientRect());
-      if (b) panel.scrollTop += a.bottom > b.bottom ? a.bottom - b.bottom + 60 : Math.min(0, a.top - b.top - 12);
+      const [a, b] = [target, panel].map((el) => el && rectOf(el));
+      if (b) panel.scrollTop += (a.bottom > b.bottom ? a.bottom - b.bottom + 60 : Math.min(0, a.top - b.top - 12)) / ui.size;
     }
-    const r = target?.getBoundingClientRect();
-    const room = panel?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight };
+    const r = target && rectOf(target);
+    const room = panel ? rectOf(panel) : { top: 0, bottom: innerHeight };
     const middleY = r && (r.top + r.bottom) / 2;
     const visible = r?.width && r.left < innerWidth && r.right > 0 && middleY > Math.max(0, room.top) && middleY < Math.min(innerHeight, room.bottom);
     coach.classList.toggle('show', !!visible);
     if (!visible) return;
     if (coach.textContent !== task.coach) coach.textContent = task.coach;
-    const { offsetWidth: w, offsetHeight: ht } = coach;
+    const [w, ht] = [coach.offsetWidth * ui.size, coach.offsetHeight * ui.size];
     const below = !task.above && r.bottom + ht + 14 < innerHeight;
     const middle = r.left + r.width / 2;
     const left = Math.max(8, Math.min(innerWidth - w - 8, middle - w / 2));
     coach.classList.toggle('above', !below);
-    coach.style.setProperty('--tail', `${Math.max(14, Math.min(w - 14, middle - left))}px`);
-    coach.style.left = `${left}px`;
-    coach.style.top = `${below ? r.bottom + 10 : r.top - ht - 10}px`;
+    coach.style.setProperty('--tail', `${Math.max(14, Math.min(w - 14, middle - left)) / ui.size}px`);
+    coach.style.left = `${left / ui.size}px`;
+    coach.style.top = `${(below ? r.bottom + 10 : r.top - ht - 10) / ui.size}px`;
   }
 
   /* ---------- start ---------- */
@@ -273,7 +297,13 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
     addEventListener('keydown', wake, true);
     if (navigator.audioSession) navigator.audioSession.type = 'playback'; // sound on iPhone even with the silent switch on
 
-    go(Math.max(0, lessons.findIndex((l) => l.id === saved.lesson)));
+    const index = Math.max(0, lessons.findIndex((l) => l.id === saved.lesson));
+    go(index, snapshot ? unpack(lessons[index].id) : null);
+    if (snapshot) {
+      packed = pack();
+      addEventListener('pagehide', keep);
+      document.addEventListener('visibilitychange', () => document.hidden && keep()); // phones may close a hidden page without a word
+    }
 
     const playIntro = async () => {
       $('#welcome').showModal(); // at once, so the page does not show first
@@ -299,7 +329,7 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
     let last = performance.now();
     requestAnimationFrame(function tick(t) {
       requestAnimationFrame(tick); // first, so that an error in one frame cannot stop every screen and cable for good
-      const dt = Math.min(0.05, (t - last) / 1000);
+      const dt = Math.max(0, Math.min(0.05, (t - last) / 1000)); // a frame can carry a time from before the page was ready
       last = t;
       frame(dt, lesson);
       showTransport();

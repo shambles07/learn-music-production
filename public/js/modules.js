@@ -21,17 +21,23 @@ const AUDIO = ['audio'];
 const PULSE = ['gate', 'clock'];
 const ANY = ['pitch', 'gate', 'clock', 'cv', 'audio'];
 
-// An output with `from` passes on what arrives at those inputs. `scaled`: not an exact copy, so a gate or a
-// pitch comes out as plain modulation.
+// An output with `from` passes on what arrives at those inputs of its module. `scaled`: not an exact copy, so a
+// gate or a pitch comes out as plain modulation.
 // Parts marked `needs` only appear when one of these is on the bench, or in the lesson's module list.
 // Listing 'everything' shows them all.
 const MODULATOR = ['lfo', 'vco2', 'ring'];
 const KEYTRACK = ['keytrack'];
 const OFFSET = ['offset'];
+const RESTART = ['restart'];
 // `scales` names the input a knob sets the strength of. While that input is empty the knob is dimmed.
 
 const semis = (v) => `${v > 0 ? '+' : ''}${Math.round(v)}`;
 const slowHz = (v) => (v < 100 ? `${v.toFixed(v < 10 ? 2 : 1)} Hz` : hz(v));
+
+const restart = {
+  label: 'Restart on key', value: 'off', needs: RESTART, toggle: true, options: [['off', 'Off'], ['on', 'On']],
+  tip: 'On: every key you press sends the wave back to the start of its cycle, so each note begins in exactly the same way. Good for bass and drums. Off: the wave runs on, and each note catches it somewhere else.',
+};
 
 const envelope = (name, target, defaults) => ({
   name,
@@ -104,6 +110,7 @@ export const MODULES = {
       },
       tune: { label: 'Tune', min: 32.703, max: 1046.5, log: true, value: 130.813, fmt: hz, tip: 'The pitch when the V/Oct input is at 0 volts, or has nothing plugged in.' },
       width: { label: 'Width', min: 0.05, max: 0.95, value: 0.5, fmt: pct, needs: MODULATOR, tip: 'Pulse width: how much of each cycle a square wave spends high. 50% is a true square. Other waves ignore it.' },
+      restart,
     },
     jacks: {
       voct: { label: 'V/Oct', dir: 'in', accepts: ANY, tip: 'One volt per octave. Each extra volt doubles the frequency, which raises the pitch by an octave.' },
@@ -113,7 +120,7 @@ export const MODULES = {
     },
   },
   vco2: {
-    name: 'Oscillator 2', tag: 'VCO', kind: 'oscillator',
+    name: 'Oscillator 2', inLab: 'Simple oscillator', tag: 'VCO', kind: 'oscillator',
     tip: 'A second, simpler oscillator. It runs from far too slow to hear all the way up to a whistle, so it can be a sound or a control signal.',
     controls: {
       wave: {
@@ -125,6 +132,7 @@ export const MODULES = {
         ],
       },
       tune: { label: 'Tune', min: 0.5, max: 2000, log: true, value: 220, fmt: slowHz, tip: 'Below about 20 Hz you hear movement. Above it, you hear a tone.' },
+      restart,
     },
     jacks: {
       voct: { label: 'V/Oct', dir: 'in', accepts: ANY, tip: 'One volt per octave, exactly like the first oscillator.' },
@@ -138,7 +146,7 @@ export const MODULES = {
     jacks: {
       a: { label: 'A', dir: 'in', accepts: ANY, tip: 'The first signal.' },
       b: { label: 'B', dir: 'in', accepts: ANY, tip: 'The second signal. With nothing here, everything is multiplied by zero.' },
-      out: { label: 'A × B', dir: 'out', from: ['ring.a', 'ring.b'], tip: 'The two multiplied together. If either is a sound, so is the result.' },
+      out: { label: 'A × B', dir: 'out', from: ['a', 'b'], tip: 'The two multiplied together. If either is a sound, so is the result.' },
     },
   },
   vcf: {
@@ -254,7 +262,7 @@ export const MODULES = {
     controls: {},
     jacks: {
       in: { label: 'In', dir: 'in', accepts: ANY, tip: 'The signal to copy.' },
-      ...Object.fromEntries(['a', 'b', 'c'].map((n) => [n, { label: n.toUpperCase(), dir: 'out', from: ['mult.in'], tip: 'An exact copy of whatever is plugged into In.' }])),
+      ...Object.fromEntries(['a', 'b', 'c'].map((n) => [n, { label: n.toUpperCase(), dir: 'out', from: ['in'], tip: 'An exact copy of whatever is plugged into In.' }])),
     },
   },
   atv: {
@@ -269,7 +277,7 @@ export const MODULES = {
     }])]),
     jacks: Object.fromEntries([1, 2].flatMap((n) => [
       [`in${n}`, { label: `In ${n}`, dir: 'in', accepts: ANY, tip: 'The signal to make smaller or turn over.' }],
-      [`out${n}`, { label: `Out ${n}`, dir: 'out', from: [`atv.in${n}`], scaled: true, tip: `In ${n}, multiplied by Amount ${n}, plus any offset.` }],
+      [`out${n}`, { label: `Out ${n}`, dir: 'out', from: [`in${n}`], scaled: true, tip: `In ${n}, multiplied by Amount ${n}, plus any offset.` }],
     ])),
   },
   track: {
@@ -317,6 +325,10 @@ export const MODULES = {
   ...Object.fromEntries(EFFECTS.map((id) => [id, effect(id)])),
   fenv: envelope('Filter envelope', "the filter's Env input", { a: 0.004, d: 0.4, s: 0.3, r: 0.3 }),
   env: envelope('Amp envelope', "the amplifier's CV input", { a: 0.01, d: 0.3, s: 0.6, r: 0.25 }),
+
+  // No sound and no jacks: something to write on. text: what the empty paper says.
+  label: { name: 'Label', tag: 'TXT', kind: 'note', tip: 'A heading for part of your patch. Click it and type.', controls: {}, jacks: {}, text: 'Write a label' },
+  note: { name: 'Note', tag: 'TXT', kind: 'note', tip: 'A sheet of paper. Write down how the patch works, or what to try next. It is saved with the patch.', controls: {}, jacks: {}, text: 'Write anything here' },
 };
 
 // The five kinds of signal. Each has a cable colour of the same name in the stylesheet.
@@ -328,11 +340,24 @@ export const SIGNALS = {
   clock: 'Clock',
 };
 
-export const controlSpec = (key) => {
+// Names. A key is 'module.part': 'vco.tune'. The second oscillator on the bench is 'vco:2', and its knob 'vco:2.tune'.
+export const idOf = (key) => key.split('.')[0];
+export const plain = (key) => key.replace(/:\d+/, ''); // the same, for the first of its kind
+export const typeOf = (key) => plain(idOf(key));
+export const MOST = 9; // of one kind
+export const isId = (id) => typeof id === 'string' && Object.hasOwn(MODULES, typeOf(id)) && (id === typeOf(id) || /^\w+:[2-9]$/.test(id));
+
+const part = (key, parts) => {
   const [id, name] = key.split('.');
-  return MODULES[id].controls[name];
+  const all = isId(id) ? MODULES[typeOf(id)][parts] : {};
+  return Object.hasOwn(all, name) ? all[name] : undefined; // saved data may name anything, also 'constructor'
 };
-export const jackSpec = (key) => {
-  const [id, name] = key.split('.');
-  return MODULES[id].jacks[name];
+export const controlSpec = (key) => part(key, 'controls');
+export const jackSpec = (key) => part(key, 'jacks');
+// The inputs whose signal comes out of this output again, if it is one that only passes things on.
+export const feeds = (out) => jackSpec(out).from?.map((name) => `${idOf(out)}.${name}`);
+// The saved cables that still fit these modules.
+export const knownCables = (cables, modules) => {
+  const fits = (key, dir) => typeof key === 'string' && modules.includes(idOf(key)) && jackSpec(key)?.dir === dir;
+  return Array.isArray(cables) ? cables.filter((c) => Array.isArray(c) && fits(c[0], 'out') && fits(c[1], 'in')) : [];
 };

@@ -12,7 +12,8 @@ import { LESSONS, RECIPES, FULL } from './lessons.js';
 import { LFO_LESSONS, LFO_RECIPES, CLEAN } from './lessons-lfo.js';
 import { MODULAR_LESSONS, MODULAR_RECIPES } from './lessons-modular.js';
 import { LAB_LESSONS, LAB_RECIPES, createLab } from './lab-mode.js';
-import { toast, waveColour } from './ui.js';
+import { controlSpec, knownCables, isId, plain, typeOf } from './modules.js';
+import { toast, waveColour, knownParams } from './ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -64,6 +65,13 @@ const state = {
   kinds: () => [...new Set([...engine.cables].map(([to, from]) => engine.cableSignal(from, to)))], // cable colours in use
   fromHas: (from) => [...engine.cables.values()].includes(from),
 };
+// The oscillator the screens go by. Two at once rarely share one harmonic series, so then the plain spectrum is drawn.
+function heard() {
+  const used = [...new Set([...engine.cables.values()].filter((from) => ['vco.out', 'vco2.out', 'crush.out'].includes(plain(from))).map((from) => from.split('.')[0]))];
+  const main = used.filter((id) => typeOf(id) === 'vco');
+  const others = used.filter((id) => typeOf(id) === 'crush' || (typeOf(id) === 'vco2' && engine.params[`${id}.tune`] > 20));
+  return { osc: main[0] ?? 'vco', alone: main.length < 2 && !others.length };
+}
 let pitched = new Set(); // notes played while the keyboard was controlling the pitch
 let lowSweep = false;
 
@@ -85,7 +93,7 @@ const transport = {
 
 const { start, record, check } = createCourse({
   page, welcome: course.welcome, engine, state, transport, store: course.store, lessons: course.lessons, recipes: course.recipes,
-  open(lesson) {
+  open(lesson, bench) {
     pitched = new Set();
     state.notes = 0;
     $('#lab').hidden = !lesson.lab;
@@ -93,11 +101,15 @@ const { start, record, check } = createCourse({
     $('#keyboard').hidden = !lesson.rack?.modules.includes('keys');
     keyboard.showWheels(!!lesson.rack?.modules.includes('wheels'));
     engine.useWorkspace(lesson.lab ? 'lab' : 'rack');
-    if (lesson.lab) return lab.open(lesson.lab);
-    for (const [k, v] of Object.entries({ ...CLEAN, ...lesson.rack.params })) engine.set(k, v); // nothing is left over from the lesson before
-    engine.setPatch(lesson.rack.cables);
-    rack.show(lesson.rack.modules, lesson.rack.hide);
+    if (lesson.lab) return lab.open(lesson.lab, bench);
+    const { modules, cables, params, hide } = lesson.rack;
+    for (const id of modules) if (isId(id) && !engine.units[id]) engine.add(id);
+    for (const [k, v] of Object.entries({ ...CLEAN, ...params, ...knownParams(bench?.params, controlSpec) })) engine.set(k, v); // nothing is left over from the lesson before
+    engine.setPatch(bench ? knownCables(bench.cables, modules) : cables);
+    rack.show(modules, hide);
   },
+  // The Lab page saves its own bench.
+  snapshot: page !== 'lab' && ((lesson) => (lesson.lab ? lab.snapshot() : { params: engine.params, cables: [...engine.cables].map(([to, from]) => [from, to]) })),
   close(lesson) {
     engine.allNotesOff();
     keyboard.setHold(false);
@@ -111,10 +123,10 @@ const { start, record, check } = createCourse({
   },
   onTask: (task) => rack.setGhost(...(task?.cable ?? [])),
   frame(dt, lesson) {
-    const filter = lesson.rack && engine.filterInUse() ? { plan: engine.filterPlan(), fc: engine.cutoffHz(), peak: engine.cutoffPeak() } : null;
-    // Two oscillators at once rarely share one harmonic series, so then the plain spectrum is drawn.
-    const two = !lesson.lab && ((state.fromHas('vco2.out') && engine.params['vco2.tune'] > 20) || state.fromHas('crush.out'));
-    scopes.tick(dt, lesson.lab ? lab.f0 : two ? null : engine.oscHz(), filter, waveColour(lesson.lab ? lab.colour : engine.params['vco.wave']));
+    const vcf = lesson.rack && engine.units[engine.filterInUse()];
+    const filter = vcf ? { plan: vcf.plan(), fc: vcf.hz(), peak: vcf.peak() } : null;
+    const { osc, alone } = heard();
+    scopes.tick(dt, lesson.lab ? lab.f0 : alone ? engine.units[osc].hz() : null, filter, waveColour(lesson.lab ? lab.colour : engine.params[`${osc}.wave`]));
     if (lesson.lab) {
       lab.tick();
       check();
@@ -141,7 +153,7 @@ engine.addEventListener('change', ({ detail: d }) => {
     record('repatched');
     record(`patched:${d.from}`);
   }
-  if (d.type === 'step' && !engine.cables.get('seq.clock')?.startsWith('clock.')) record('stepped:other');
+  if (d.type === 'step' && !engine.cables.get(`${d.id}.clock`)?.startsWith('clock')) record('stepped:other');
   if (d.type === 'bend') {
     if (d.value > 0.9 && engine.gateOpen) record('bent');
     if (!d.value && state.seen('bent')) record('sprung');

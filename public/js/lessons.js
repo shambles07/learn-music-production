@@ -271,13 +271,14 @@ export const LESSONS = [
   },
   {
     id: 'play', part: 'Play', title: 'Your synth',
-    rack: { modules: [...ALL, 'wheels', 'keytrack'], cables: FULL, params: { 'vcf.cutoff': 400, 'vcf.res': 0.25, 'vcf.amt': 3 } },
+    rack: { modules: [...ALL, 'wheels', 'keytrack', 'restart'], cables: FULL, params: { 'vcf.cutoff': 400, 'vcf.res': 0.25, 'vcf.amt': 3 } },
     recipes: true,
     body: `
       <p>You built a complete subtractive synthesizer. Nearly every analog synth follows this path:</p>
       <p class="path">Oscillator → Filter → Amplifier</p>
       <p>with a keyboard and two envelopes telling it what to do.</p>
-      <p>Load a recipe, play it, then look at the knobs and work out <i>why</i> it sounds that way. Change one thing at a time.</p>`,
+      <p>Load a recipe, play it, then look at the knobs and work out <i>why</i> it sounds that way. Change one thing at a time.</p>
+      <p>One new switch: <b>Restart on key</b>, on the oscillator. With it on, every note starts at the same point of the wave, so repeated notes sound exactly alike.</p>`,
     tasks: [
       { text: 'Play notes with 3 different recipes', at: 'recipes', coach: 'Pick one and play', done: (s) => s.count('played:') >= 3 },
       { text: 'Break something: pull out a cable and patch it somewhere new', at: 'fenv.out', coach: 'Try this into V/Oct', done: (s) => s.seen('repatched') },
