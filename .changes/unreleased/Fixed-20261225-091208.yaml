@@ -1,0 +1,3 @@
+kind: Fixed
+body: Notes and sequencer steps no longer get stuck when you change an envelope's shape, unplug the clock, switch MIDI channel or unplug a controller. On a Mac, ⌘ shortcuts no longer leave piano keys down.
+time: 2026-12-25T09:12:08.922758-06:00

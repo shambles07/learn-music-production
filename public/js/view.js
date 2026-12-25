@@ -15,9 +15,10 @@ const DEFAULTS = {
   share: { wave: 1, spectrum: 1, spectrogram: 1 }, // relative widths
   top: 0.5,                                      // how much of the height the top screen gets
   lesson: null, height: { row: null, stack: null }, // pixels; null means "let the stylesheet decide"
-  pinned: false,
+  pinned: false, shortcuts: true,                // the list of shortcuts stays open; keys do things
   keys: { count: 17, height: null },             // how many keys are drawn, and how tall
   intro: 'first', introSeen: false,              // the opening screen: 'first' visit, 'always' or 'off'
+  volume: 65, muted: false,
   midi: false, midiAsked: false,                 // use a MIDI controller; have we offered to?
   rack: { sides: {}, places: {} },               // which edge a module's jacks are on; where modules were dragged
 };
@@ -39,8 +40,9 @@ function load() {
     top: Math.min(0.8, Math.max(0.2, size(saved.top) ?? 0.5)),
     lesson: size(saved.lesson),
     height: { row: size(saved.height?.row), stack: size(saved.height?.stack) },
-    pinned: saved.pinned === true,
+    pinned: saved.pinned === true, shortcuts: saved.shortcuts !== false,
     intro: ['first', 'always', 'off'].includes(saved.intro) ? saved.intro : 'first', introSeen: saved.introSeen === true,
+    volume: Number.isFinite(saved.volume) ? Math.min(100, Math.max(0, saved.volume)) : 65, muted: saved.muted === true,
     midi: saved.midi === true, midiAsked: saved.midiAsked === true,
     keys: { count: KEY_COUNTS.includes(saved.keys?.count) ? saved.keys.count : 17, height: size(saved.keys?.height) },
     rack: {
@@ -180,8 +182,10 @@ function showScreens() {
   sizeScreens();
 }
 function change(fn) {
+  const at = document.activeElement;
   fn();
   showScreens();
+  if (at !== document.activeElement && at.isConnected) at.focus({ preventScroll: true }); // it was taken out of the page and put back
   saveView();
 }
 // While one screen is maximized, the buttons choose which one. Choosing it again brings the others back.
@@ -191,7 +195,7 @@ export const toggleScreen = (id) => change(() => {
     view.hidden = view.hidden.filter((x) => x !== id);
   } else view.hidden = view.hidden.includes(id) ? view.hidden.filter((x) => x !== id) : [...view.hidden, id];
 });
-const toggleSolo = (id) => (view.solo || shown().length > 1) && change(() => { view.solo = view.solo ? null : id; });
+export const toggleSolo = (id) => (view.solo || shown().length > 1) && change(() => { view.solo = view.solo ? null : id; });
 export const toggleLayout = () => shown().length > 1 && change(() => { view.layout = view.layout === 'row' ? 'stack' : 'row'; });
 
 function swap(a, b) {
@@ -272,7 +276,6 @@ function draggable(id, el) {
     if (!other) return;
     e.preventDefault();
     change(() => swap(id, other));
-    el.querySelector('figcaption').focus();
   });
 }
 
@@ -285,10 +288,7 @@ export function initView() {
     figures[id].addEventListener('dblclick', () => toggleSolo(id));
     const button = figures[id].querySelector('button');
     for (const type of ['pointerdown', 'dblclick']) button.addEventListener(type, (e) => e.stopPropagation()); // not a drag, and already clicked twice
-    button.addEventListener('click', () => {
-      toggleSolo(id);
-      button.focus({ preventScroll: true }); // it was taken out of the page and put back
-    });
+    button.addEventListener('click', () => toggleSolo(id));
   }
 
   const main = $('main');

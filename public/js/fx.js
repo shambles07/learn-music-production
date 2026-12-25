@@ -186,7 +186,7 @@ const { start, record, check } = createCourse({
 
 for (const c of Object.values(controls)) c.show();
 
-let sawLow = false;
+let sawEnds = new Set();
 engine.addEventListener('change', ({ detail: d }) => {
   const { params } = engine;
   controls[d.key]?.show();
@@ -194,10 +194,11 @@ engine.addEventListener('change', ({ detail: d }) => {
     play.textContent = d.on ? 'Stop' : 'Play';
     play.setAttribute('aria-pressed', d.on);
   }
-  if (d.key === 'src.kind') sawLow = false;
+  if (d.key === 'src.kind') sawEnds = new Set();
   if (d.key === 'shift.time' && params['src.kind'] === 'saw' && engine.active) {
-    if (d.value < 0.003) sawLow = true;
-    if (d.value > 0.006 && sawLow) record('sweptsaw');
+    if (d.value < 0.003) sawEnds.add('low');
+    if (d.value > 0.006) sawEnds.add('high');
+    if (sawEnds.size === 2) record('sweptsaw');
   }
   if (d.type === 'note') record('note');
   if (d.type === 'clap') {

@@ -9,7 +9,7 @@ import { Lab } from './lab.js';
 import { Scopes } from './scopes.js';
 import { screens } from './view.js';
 import { LESSONS, RECIPES, FULL } from './lessons.js';
-import { LFO_LESSONS, LFO_RECIPES } from './lessons-lfo.js';
+import { LFO_LESSONS, LFO_RECIPES, CLEAN } from './lessons-lfo.js';
 import { MODULAR_LESSONS, MODULAR_RECIPES } from './lessons-modular.js';
 import { LAB_LESSONS, LAB_RECIPES, createLab } from './lab-mode.js';
 import { toast, waveColour } from './ui.js';
@@ -94,13 +94,14 @@ const { start, record, check } = createCourse({
     keyboard.showWheels(!!lesson.rack?.modules.includes('wheels'));
     engine.useWorkspace(lesson.lab ? 'lab' : 'rack');
     if (lesson.lab) return lab.open(lesson.lab);
-    for (const [k, v] of Object.entries(lesson.rack.params)) engine.set(k, v);
+    for (const [k, v] of Object.entries({ ...CLEAN, ...lesson.rack.params })) engine.set(k, v); // nothing is left over from the lesson before
     engine.setPatch(lesson.rack.cables);
     rack.show(lesson.rack.modules, lesson.rack.hide);
   },
   close(lesson) {
     engine.allNotesOff();
     keyboard.setHold(false);
+    rack.disarm();
     if (lesson.lab && lab.config) lab.close();
   },
   onRecipe(r) {
@@ -135,6 +136,7 @@ engine.addEventListener('change', ({ detail: d }) => {
     if (d.value < 300) lowSweep = true;
     if (d.value > 3000 && lowSweep) record('swept');
   }
+  if (d.key === 'vco.width' && d.value < 0.15) record('thin');
   if (d.type === 'cable') {
     record('repatched');
     record(`patched:${d.from}`);

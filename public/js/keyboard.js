@@ -3,7 +3,7 @@
 // If it also has bend(-1..1) and mod(0..1), the pitch and modulation wheels can be shown.
 
 import { h, onWheel, reducedMotion, toast } from './ui.js';
-import { addShortcut } from './shortcuts.js';
+import { addShortcut, keyName } from './shortcuts.js';
 import { view, saveView, KEY_COUNTS } from './view.js';
 import { playFrom } from './midi-in.js';
 
@@ -33,7 +33,7 @@ export function createKeyboard(engine) {
       return [n, h('div', {
         class: black ? 'key black' : 'key', 'data-n': n,
         style: black ? `left: ${white * each}%; width: ${each * 0.6}%; margin-left: ${each * -0.3}%` : null,
-      }, h('span', {}, KEY_LABELS[n] ?? ''))];
+      }, KEY_LABELS[n] ? keyName(KEY_LABELS[n]) : h('span'))];
     }));
     $('#keys').replaceChildren(...keyEls.values());
     $('#key-count').textContent = count;
@@ -87,22 +87,29 @@ export function createKeyboard(engine) {
   $('#more').addEventListener('click', () => resizeKeys(1));
   buildKeys();
 
-  const rows = { group: 'Play the keys' };
+  const playable = () => !$('#keyboard').hidden && !$('#welcome').open;
+  // With shortcuts switched off, the letters still play once the piano itself is focused.
+  const listening = () => playable() && (view.shortcuts || document.activeElement === $('#keys'));
+  const rows = { group: 'Play the keys', when: playable, inside: $('#keys') };
   const played = addShortcut({ ...rows, label: 'White notes', keys: ['A', '…', ';'] });
   const playedBlack = addShortcut({ ...rows, label: 'Black notes', keys: ['W', '…', 'P'] });
-
-  const playable = () => !$('#keyboard').hidden && !$('#welcome').open;
   addEventListener('keydown', (e) => {
-    if (!playable() || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!listening() || e.metaKey || e.ctrlKey || e.altKey) return;
     const n = KEY_CODES.indexOf(e.code);
-    if (n < 0) return;
+    // Firefox starts a search on the quote key, next to the last note, and would then swallow the rest of the tune.
+    if (n >= 0 || e.code === 'Quote') e.preventDefault();
+    if (n < 0 || e.repeat) return;
     press(e.code, n);
     (BLACK.includes(n % 12) ? playedBlack : played)();
   });
-  addShortcut({ ...rows, label: 'Octave down', combo: 'Z', run: () => shiftOctave(-1), when: playable });
-  addShortcut({ ...rows, label: 'Octave up', combo: 'X', run: () => shiftOctave(1), when: playable });
-  addShortcut({ ...rows, label: 'Hold', combo: 'C', run: () => setHold(!hold), when: playable });
-  addEventListener('keyup', (e) => release(e.code));
+  addShortcut({ ...rows, label: 'Octave down', combo: 'Z', run: () => shiftOctave(-1), at: '#down' });
+  addShortcut({ ...rows, label: 'Octave up', combo: 'X', run: () => shiftOctave(1), at: '#up' });
+  addShortcut({ ...rows, label: 'Hold', combo: 'C', run: () => setHold(!hold), at: '#hold' });
+  addEventListener('keyup', (e) => {
+    // A Mac never says that a letter was let go while Cmd was down.
+    if (e.key === 'Meta') for (const code of KEY_CODES) release(code);
+    release(e.code);
+  });
   addEventListener('blur', () => hold || releaseAll());
 
   // Slide across the on-screen keys to play a run.
@@ -111,6 +118,7 @@ export function createKeyboard(engine) {
     const n = keyAt(e);
     if (n === undefined) return;
     e.preventDefault();
+    if (!view.shortcuts) $('#keys').focus({ preventScroll: true });
     $('#keys').setPointerCapture(e.pointerId);
     let current = n;
     press(e.pointerId, +n);

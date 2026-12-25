@@ -97,6 +97,8 @@ export class Engine extends EventTarget {
     const passes = jackSpec(from).from;
     if (from.startsWith('atv.') && this.params[`atv.offset${from.at(-1)}`] > 0) return true; // an offset needs no input
     if (passes) return passes.every((k) => this.#alive(k));
+    if (from === 'keys.mod') return this.modded > 0; // these two keep their voltage when no key is held
+    if (from === 'keys.pitch') return this.volts > 0;
     const [id] = from.split('.');
     if (id === 'sum') return [1, 2, 3].some((n) => this.#alive(`sum.in${n}`));
     if (this.effects[id]) return this.#alive(`${id}.in`);
@@ -215,7 +217,8 @@ export class Engine extends EventTarget {
       io[`${id}.out`] = this.#constant(0);
       io[`${id}.gate`] = this.#gain(); // a socket only: gates are acted on in #updateKeys
       // The same description drives both the audio schedule and the moving dot on screen.
-      this.envs[id] = { open: false, t0: -Infinity, from: 0 };
+      // open: not releasing. gate: is its key still down? A one-shot shape stays open without one.
+      this.envs[id] = { open: false, gate: false, t0: -Infinity, from: 0, stages: this.stages(id) };
     }
 
     // The LFO is a looping recording of its own shape. The small low-pass rounds off
@@ -492,6 +495,13 @@ export class Engine extends EventTarget {
     this.#pulse('seq.gate', t, high);
     if (high) this.#changed({ type: 'step', step: seq.step });
   }
+  // Without a clock no pulse will come to end the step it was on.
+  #closeSequencer() {
+    const { offset } = this.io['seq.gate'];
+    offset.cancelScheduledValues(this.now);
+    offset.setTargetAtTime(0, this.now, 0.001);
+    this.#pulse('seq.gate', this.now, false);
+  }
   #stepVolts(step) { return Math.round(this.params[`seq.s${step + 1}`]) / 12; }
   // The step being heard now, or -1 before the first.
   seqStep() { return this.seq.past.findLast((p) => p.t <= this.now)?.step ?? -1; }
@@ -508,11 +518,11 @@ export class Engine extends EventTarget {
     return (e.open ? envOn : envOff)(this.stages(id), e.from, Math.max(0, t - e.t0));
   }
 
-  #envGate(id, open, t = this.now) {
+  #envGate(id, open, t = this.now, from = this.envLevel(id, t)) {
     const st = this.stages(id);
     const e = this.envs[id];
+    e.gate = open;
     if (!open && (!e.open || st.oneShot)) return;
-    const from = this.envLevel(id, t);
     const { offset } = this.io[`${id}.out`];
     offset.cancelScheduledValues(t);
     offset.setValueAtTime(from, t);
@@ -525,7 +535,7 @@ export class Engine extends EventTarget {
     } else {
       offset.setTargetAtTime(0, t, timeConstant(st.release));
     }
-    Object.assign(e, { open, t0: t, from });
+    Object.assign(e, { open, t0: t, from, stages: st });
   }
 
   // Let knob moves be heard on a note that is already sounding.
@@ -533,6 +543,10 @@ export class Engine extends EventTarget {
     const e = this.envs[id];
     const st = this.stages(id);
     const t = this.now;
+    const was = e.stages;
+    e.stages = st;
+    // It was a one-shot, and its key is long gone. The new shape would hold its sustain level for ever.
+    if (e.open && !e.gate && !st.oneShot) return this.#envGate(id, false, t, envOn(was, e.from, Math.max(0, t - e.t0)));
     if (!e.open || t - e.t0 < st.delay + st.attack + st.hold) return;
     const { offset } = this.io[`${id}.out`];
     offset.cancelScheduledValues(t);
@@ -630,6 +644,11 @@ export class Engine extends EventTarget {
     this.effects[to.split('.')[0]]?.wake?.(); // reverbs are only worked out once something uses them
     this.io[from].connect(this.io[to]);
     this.cables.set(to, from);
+    // A key that is already down starts an envelope it has just been connected to.
+    for (const [id, e] of Object.entries(this.envs)) {
+      const gate = this.cables.get(`${id}.gate`);
+      if (gate && !e.gate && this.gateOpen && this.trace(gate).origin === 'keys.gate') this.#envGate(id, true);
+    }
     this.#changed({ type: 'cable', from, to });
   }
 
@@ -639,6 +658,7 @@ export class Engine extends EventTarget {
     this.io[from].disconnect(this.io[to]);
     this.cables.delete(to);
     for (const id of Object.keys(this.envs)) if (!this.#fed(`${id}.gate`)) this.#envGate(id, false); // never leave a note stuck
+    if (['seq.clock', 'mult.in'].includes(to) && !this.#fed('seq.clock')) this.#closeSequencer();
     this.#changed({ type: 'uncable', from, to });
   }
 

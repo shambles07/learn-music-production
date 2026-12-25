@@ -205,7 +205,7 @@ export const FX_LESSONS = [
       <p class="fact">A CD uses 16 bits, 44,100 times a second. Early samplers used 8 or 12 bits at lower rates, and people still love that crunch in drums.</p>`,
     tasks: [
       { text: 'Play the Sine and lower Bits to 3. Look for the stairs', at: 'crush.bits', coach: 'Turn down slowly, and count the levels', done: (s) => s.playing && Math.round(s.p('crush.bits')) <= 3 },
-      { text: 'Reset Bits to 16 and lower Sample rate below 3 kHz', at: 'crush.divide', coach: 'Double-click Bits to reset it. Then turn this up', done: (s) => s.playing && Math.round(s.p('crush.bits')) >= 14 && s.p('crush.divide') > 16 },
+      { text: 'Reset Bits to 16 and lower Sample rate below 3 kHz', at: 'crush.divide', coach: 'Double-click Bits to reset it. Then turn this down', done: (s) => s.playing && Math.round(s.p('crush.bits')) >= 14 && s.p('crush.divide') > 16 },
       { text: 'Crush the drums to 6 bits or less', at: 'src.kind', coach: 'Hello, 1987', done: (s) => s.playing && s.p('src.kind') === 'beat' && Math.round(s.p('crush.bits')) <= 6 },
     ],
   },
@@ -226,7 +226,7 @@ export const FX_LESSONS = [
       <p class="fact"><b>Headphones on.</b> Then try <b>Mono check</b> with the short delay. Left and right are two copies, one late. Add them and the comb filter from lesson 2 is back.</p>`,
     tasks: [
       { text: 'Play the guitar in mono. The stereo picture is a single line', at: 'src.play', coach: 'Press Play', done: (s) => s.playing },
-      { text: 'Try all the other methods and watch the picture open up', at: 'stereo.how', coach: 'Four ways to make left and right differ', done: (s) => s.playing && s.count('stereo.how:') >= 5 },
+      { text: 'Try all the other methods and watch the picture open up', above: true, at: 'stereo.how', coach: 'Four ways to make left and right differ', done: (s) => s.playing && s.count('stereo.how:') >= 5 },
       { text: 'Choose Short delay, then switch to Mono check. Hear it go hollow', at: 'stereo.check', coach: 'What a phone speaker would play', done: (s) => s.playing && s.p('stereo.how') === 'haas' && s.p('stereo.check') === 'mono' },
     ],
   },
@@ -241,7 +241,7 @@ export const FX_LESSONS = [
       <p>Then break the rule on purpose.</p>
       <p class="fact">Almost everything here was a copy, a delay and some feedback. Now you know what to listen for. The last course, <b>MIDI</b>, is about how all this gear talks to each other.</p>`,
     tasks: [
-      { text: 'Load 3 recipes and listen to each', at: 'recipes', coach: 'Pick one, then press Play', done: (s) => s.playing && s.count('recipe:') >= 3 },
+      { text: 'Load 3 recipes and listen to each', at: 'recipes', coach: 'Pick one and listen', done: (s) => s.playing && s.count('recipe:') >= 3 },
       { text: 'Put the reverb before the drive, with both switched on', at: 'board.verb', coach: 'Use the arrows to move a pedal', done: (s) => s.playing && s.before('verb', 'drive') },
       { text: 'Play it yourself on the keys', at: 'kbd', coach: 'Hold a few at once', done: (s) => s.seen('note') },
     ],

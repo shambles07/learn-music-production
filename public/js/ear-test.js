@@ -40,9 +40,9 @@ export class EarTest {
 
   addShortcuts() {
     const when = () => !!this.el.offsetWidth;
-    addShortcut({ group: 'Quiz', label: 'Start, or next wave', combo: 'Q', run: () => this.advance?.(), when: () => when() && !!this.advance });
-    addShortcut({ group: 'Quiz', label: 'Hint', combo: 'I', run: () => this.hint.click(), when: () => when() && !!this.hint });
-    const flash = addShortcut({ group: 'Quiz', label: 'Pick a wave', keys: ['1', '…', '4'] });
+    addShortcut({ group: 'Quiz', label: 'Start, or next wave', combo: 'Q', run: () => this.advance?.(), when: () => when() && !!this.advance, listed: when });
+    addShortcut({ group: 'Quiz', label: 'Hint', combo: 'I', run: () => this.hint.click(), when: () => when() && !!this.hint, listed: when });
+    const flash = addShortcut({ group: 'Quiz', label: 'Pick a wave', keys: ['1', '…', '4'], listed: when });
     IDS.forEach((_, i) => addShortcut({ combo: `${i + 1}`, run: () => { this.cards[i].click(); flash(); }, when: () => when() && !!this.cards.length }));
   }
 

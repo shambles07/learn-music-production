@@ -78,7 +78,7 @@ export const MODULAR_LESSONS = [
     tasks: [
       { text: 'Make a patch with three colours in it: audio, gate and V/Oct', at: 'keys.gate', coach: 'Build the patch from the last lesson', done: (s) => ['audio', 'gate', 'pitch'].every((k) => s.kinds().includes(k)) },
       { text: 'Add a green modulation cable from the LFO', at: 'lfo.out', coach: 'Try FM or PWM', done: (s) => s.kinds().includes('cv') && s.fromHas('lfo.out') },
-      { text: 'Get all five colours on the bench at once', at: 'clock.x2', coach: 'A clock can open an envelope too. Try its Gate', done: (s) => s.kinds().length >= 5 || (s.kinds().includes('clock') && s.kinds().length >= 4) },
+      { text: 'Get all five colours on the bench at once', at: 'clock.x2', coach: 'A clock can move a knob too. Try FM or PWM, whichever is free', done: (s) => s.kinds().length >= 5 },
     ],
   },
   {

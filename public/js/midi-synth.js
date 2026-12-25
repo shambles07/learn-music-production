@@ -23,6 +23,7 @@ export class MidiSynth extends EventTarget {
     this.ctx = ctx;
     this.params = { ...defaults };
     this.held = [];
+    this.sentOn = {}; // note -> channel
     this.master = createMaster(ctx);
     this.mix = this.master.mix;
     const noise = ctx.createBuffer(1, ctx.sampleRate / 2, ctx.sampleRate);
@@ -52,18 +53,23 @@ export class MidiSynth extends EventTarget {
   }
   noteOn(note, velocity = this.params['midi.velocity']) {
     this.held = this.held.filter((n) => n !== note).concat(note);
-    this.sentOn = this.channel; // a note must end on the channel it began on
+    this.sentOn[note] = this.channel; // a note must end on the channel it began on
     this.send(midi.noteOn(this.channel, note, Math.round(velocity)));
     this.#changed({ type: 'note', note });
   }
   noteOff(note) {
     if (!this.held.includes(note)) return;
     this.held = this.held.filter((n) => n !== note);
-    this.send(midi.noteOff(this.sentOn, note));
+    this.send(midi.noteOff(this.sentOn[note], note));
   }
-  // A real controller's messages, passed on exactly as they came. Only while `direct` is on.
+  // A real controller's messages. direct: 'all' passes them on exactly as they came. 'knobs' takes only
+  // its knobs, for the synth on channel 1.
   fromDevice(bytes) {
-    if (!this.direct) return false;
+    if (this.direct === 'knobs' && bytes[0] >> 4 === 0xb && ![1, 64].includes(bytes[1])) {
+      this.send(midi.cc(1, bytes[1], bytes[2]));
+      return true;
+    }
+    if (this.direct !== 'all') return false;
     if (bytes[0] >= 0xf8) return true; // clock and "still here" messages would bury everything else
     const kind = bytes[0] >> 4;
     const [, note, velocity] = bytes;
@@ -71,14 +77,21 @@ export class MidiSynth extends EventTarget {
       this.held = this.held.filter((n) => n !== note);
       if (kind === 0x9 && velocity) {
         this.held.push(note);
-        this.sentOn = (bytes[0] & 15) + 1;
+        this.sentOn[note] = (bytes[0] & 15) + 1;
       }
     }
     this.send(bytes);
     this.#changed({ type: 'device', bytes });
     return true;
   }
-  allNotesOff() { for (const n of [...this.held]) this.noteOff(n); }
+  allNotesOff() {
+    for (const n of [...this.held]) this.noteOff(n);
+    // Whatever still sounds is waiting for a pedal or a Note Off that will not come.
+    for (const part of Object.values(this.parts)) {
+      part.pedal = false;
+      for (const n of [...part.voices.keys()]) this.#stop(part, n, this.now);
+    }
+  }
 
   bend(v) {
     this.wheel.sweep = null;
@@ -167,7 +180,7 @@ export class MidiSynth extends EventTarget {
     vibrato.connect(depth);
     vibrato.start();
     return {
-      sound, out, bend, bright, vibrato, depth, voices: new Map(), range: 2, select: null, coarse: 0, lastHeard: -9,
+      sound, out, bend, bright, vibrato, depth, voices: new Map(), pedal: false, kept: new Set(), range: 2, select: null, coarse: 0, lastHeard: -9,
       value: { cutoff: 0.5, release: 0.25, vibrato: 0, level: 1, speed: 0.5 }, pressure: 0, lastBend: midi.BEND_CENTRE,
     };
   }
@@ -181,7 +194,7 @@ export class MidiSynth extends EventTarget {
     part.lastHeard = at;
     const kind = first >> 4;
     if (kind === 0x9 && b) this.#play(part, a, b, at);
-    else if (kind === 0x8 || kind === 0x9) this.#stop(part, a, at);
+    else if (kind === 0x8 || kind === 0x9) part.pedal ? part.kept.add(a) : this.#stop(part, a, at);
     else if (kind === 0xb) this.#control(part, a, b, at);
     else if (kind === 0xc) part.sound = SOUNDS[a % SOUNDS.length];
     else if (kind === 0xd) this.#move(part, 'pressure', a / 127, at);
@@ -192,6 +205,11 @@ export class MidiSynth extends EventTarget {
   }
   #control(part, number, value, at) {
     if (number === 120 || number === 123) return [...part.voices.keys()].forEach((n) => this.#stop(part, n, at));
+    if (number === 64) { // the sustain pedal keeps notes that were let go
+      part.pedal = value >= 64;
+      if (!part.pedal) for (const n of [...part.kept]) this.#stop(part, n, at);
+      return;
+    }
     // Choosing a registered or non-registered parameter, then giving it a value in two halves.
     if (number === 99 || number === 101) return (part.select = { rpn: number === 101, number: value * 128 });
     if (number === 98 || number === 100) return part.select && (part.select.number = (part.select.number & ~127) + value);
@@ -245,6 +263,7 @@ export class MidiSynth extends EventTarget {
     part.voices.set(note, this.#voice(part, note, velocity, at));
   }
   #stop(part, note, at) {
+    part.kept.delete(note);
     const v = part.voices.get(note);
     if (!v) return;
     part.voices.delete(note);
@@ -304,7 +323,7 @@ export class MidiSynth extends EventTarget {
 
   /* ---------- for the screens ---------- */
 
-  get active() { return this.held.length > 0 || this.beat.on; }
+  get active() { return this.held.length > 0 || this.beat.on || Object.values(this.parts).some((p) => p.kept.size); }
   // The pitch, when there is exactly one.
   get hz() {
     const part = this.parts[this.channel];

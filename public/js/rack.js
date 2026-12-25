@@ -3,6 +3,7 @@
 import { MODULES, SIGNALS, jackSpec } from './modules.js';
 import { hzToNoteName, filterMagnitude, harmonicAmp, lfoAt, noteToVolts, toNorm } from './dsp.js';
 import { view, saveView, SIDES } from './view.js';
+import { addEscape } from './shortcuts.js';
 import { h, knob, choice, toast, fitCanvas, css, reducedMotion, waveColour } from './ui.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -12,6 +13,8 @@ const HOME = 'bottom'; // the edge a module's jacks are on until someone turns i
 const GAP = 6;
 // Left to right in the rack: what plays, then what makes the sound, then what shapes it.
 const ORDER = ['keys', 'clock', 'seq', 'mult', 'track', 'lfo', 'atv', 'vco', 'vco2', 'sum', 'ring', 'vcf', 'fenv', 'vca', 'env', 'vca2', 'drive', 'crush', 'chorus', 'flanger', 'phaser', 'echo', 'verb', 'stereo', 'out'];
+
+const jackAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest('.jack')?.dataset.key;
 
 export class Rack {
   // onEvent(tag): tells the lesson what the learner did
@@ -51,7 +54,7 @@ export class Rack {
     });
     for (const key of Object.keys(this.controls)) this.#showParam(key);
     new ResizeObserver(() => requestAnimationFrame(() => this.#fit())).observe(this.view);
-    document.addEventListener('keydown', (e) => e.key === 'Escape' && this.#disarm());
+    addEscape(() => this.disarm());
   }
 
   /* ---------- building ---------- */
@@ -105,6 +108,12 @@ export class Rack {
     const el = h('section', { class: `module m-${id}`, hidden: true, 'aria-label': m.name, 'data-side': view.rack.sides[id] ?? HOME, style: `--c: var(--m-${m.kind})` }, header, body, jacks);
     header.addEventListener('pointerdown', (e) => this.#carry(id, e));
     header.addEventListener('keydown', (e) => {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && this.onRemove && id !== 'out' && e.target === header) {
+        const next = this.ids[this.ids.indexOf(id) + 1]; // the speaker is last, so there always is one
+        this.onRemove(id);
+        this.modules[next].querySelector('header').focus();
+        return;
+      }
       const by = { ArrowLeft: [-2, 0], ArrowRight: [2, 0], ArrowUp: [0, -2], ArrowDown: [0, 2] }[e.key];
       if (!by || e.target !== header) return;
       e.preventDefault();
@@ -167,14 +176,31 @@ export class Rack {
     view.rack.places[this.layout] = { scale: this.scale, at };
     this.#arrange();
   }
+  // Find room for modules that were added after others had been dragged. One that was here earlier goes back
+  // where it was, unless something else stands there now. before: the modules shown until now, if any.
+  #settle(before) {
+    const places = this.#places;
+    if (!places) return;
+    const box = (id, [x, y] = places.at[id]) => ({ x, y, r: x + this.modules[id].offsetWidth, b: y + this.modules[id].offsetHeight });
+    const added = this.ids.filter((id) => !places.at[id] || (before && !before.includes(id)));
+    const there = this.ids.filter((id) => !added.includes(id)).map((id) => box(id));
+    const free = (p) => there.every((q) => p.r <= q.x || q.r <= p.x || p.b <= q.y || q.b <= p.y);
+    const limit = Math.max(this.view.clientWidth / 0.7, ...there.map((q) => q.r)); // wider than this, and everything gets too small
+    for (const id of added) {
+      const old = places.at[id];
+      if (!old || !free(box(id, old))) {
+        // Beside another module, the highest and leftmost gap first. Otherwise on a new row.
+        const spots = there.map((q) => [q.r + GAP, q.y]).sort((p, q) => p[1] - q[1] || p[0] - q[0]);
+        const left = Math.min(...there.map((q) => q.x));
+        places.at[id] = spots.find((p) => box(id, p).r <= limit && free(box(id, p)))
+          ?? (there.length ? [left, Math.max(...there.map((q) => q.b)) + 16] : [GRID, GRID]);
+      }
+      there.push(box(id));
+    }
+    if (added.length) saveView();
+  }
   #arrange() {
     const places = this.#places;
-    // A module added after others were dragged goes to the right of them.
-    for (const id of places ? this.ids : [])
-      if (!places.at[id]) {
-        const there = this.ids.filter((k) => places.at[k]);
-        places.at[id] = there.length ? [Math.max(...there.map((k) => places.at[k][0] + this.modules[k].offsetWidth)) + GAP, Math.min(...there.map((k) => places.at[k][1]))] : [GRID, GRID];
-      }
     this.bench.classList.toggle('free', !!places);
     this.tidy.disabled = !places && this.ids.every((id) => this.modules[id].dataset.side === HOME);
     for (const id of this.ids) {
@@ -235,9 +261,9 @@ export class Rack {
     }, h('span', {}, j.label), h('i'));
     el.addEventListener('pointerdown', (e) => this.#grab(key, e));
     el.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        this.#press(key);
+        if (!e.repeat) this.#press(key);
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && this.engine.cables.has(key)) {
         this.engine.disconnect(key);
         toast('Unplugged');
@@ -266,8 +292,9 @@ export class Rack {
   // ids: the modules on the bench, plus any other parts that something `needs`. hide: controls not taught yet.
   // layout: the name to remember dragged modules under. Every set of modules has its own, unless given.
   show(ids, hide = [], layout = null) {
-    this.ids = ORDER.filter((id) => ids.includes(id));
     const same = layout && layout === this.layout;
+    const before = same ? this.ids : null;
+    this.ids = ORDER.filter((id) => ids.includes(id));
     this.layout = layout ?? this.ids.join();
     this.bench.classList.toggle('open-bench', !!this.onRemove);
     const missing = (spec) => !!spec.needs && !ids.includes('everything') && !spec.needs.some((id) => ids.includes(id));
@@ -280,7 +307,8 @@ export class Rack {
     }
     this.bench.classList.toggle('with-lfo', !missing(MODULES.vco.jacks.fm));
     this.bench.classList.toggle('with-key', !missing(MODULES.vcf.jacks.key));
-    this.#disarm();
+    this.disarm();
+    this.#settle(before);
     if (same) this.#showMini();
     else for (const id of this.ids) this.#mini(id, false);
     const signals = new Set(this.ids.flatMap((id) => Object.values(MODULES[id].jacks).map((j) => j.signal)));
@@ -455,14 +483,16 @@ export class Rack {
       return;
     }
     const first = this.armed;
-    this.#disarm();
+    this.disarm();
     if (first !== key) this.#connect(first, key);
   }
-  #disarm() {
-    if (!this.armed) return;
+  // Let go of the cable, if one was picked up.
+  disarm() {
+    if (!this.armed) return false;
     this.jacks[this.armed].classList.remove('armed');
     this.armed = null;
     this.#mark(null);
+    return true;
   }
 
   #grab(key, e) {
@@ -489,8 +519,10 @@ export class Rack {
       if (!drag.moved) this.#mark(fixed);
       drag.moved = true;
       const p = this.#local(m.clientX, m.clientY);
-      drag.target = null;
-      let best = SNAP;
+      // Pointing right at a jack means that one, even if it does not fit: dropping there explains why.
+      const on = jackAt(m);
+      drag.target = on && this.jacks[on].classList.contains('fits') ? on : null;
+      let best = on ? 0 : SNAP;
       for (const [k, q] of Object.entries(this.points)) {
         const dist = Math.hypot(q.x - p.x, q.y - p.y);
         if (dist < best && this.jacks[k].classList.contains('fits')) [best, drag.target] = [dist, k];
@@ -500,7 +532,7 @@ export class Rack {
     on('pointerup', (m) => {
       stop();
       if (!drag.moved) return pulledFrom ? undefined : this.#press(key);
-      const over = drag.target ?? document.elementFromPoint(m.clientX, m.clientY)?.closest('.jack')?.dataset.key;
+      const over = drag.target ?? jackAt(m);
       if (over === key) return;
       if (over && over !== fixed) {
         if (this.#connect(fixed, over) && pulledFrom) this.engine.disconnect(key);

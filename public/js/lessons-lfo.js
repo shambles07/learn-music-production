@@ -81,7 +81,7 @@ export const LFO_LESSONS = [
       <p>Pitch makes the shapes easy to hear, so the attenuverter is already patched and turned up to about 7 semitones.</p>`,
     tasks: [
       { text: 'Hold a note and listen to all six shapes', at: 'lfo.shape', coach: 'Try each one while a note plays', done: (s) => s.count('heard:') >= 6 },
-      { text: 'Choose Pulse and turn its Width below 25%', at: 'lfo.width', coach: 'Pick Pulse first. Width then appears here', done: (s) => s.playing && s.p('lfo.shape') === 'square' && s.p('lfo.width') < 0.25 },
+      { text: 'Choose Pulse and turn its Width below 25%', at: ['lfo.width', 'lfo.shape'], coach: 'Pick Pulse, then turn its Width down', done: (s) => s.playing && s.p('lfo.shape') === 'square' && s.p('lfo.width') < 0.25 },
     ],
   },
   {
@@ -95,7 +95,7 @@ export const LFO_LESSONS = [
       <p class="fact">Where to cancel: at a width of 1/3 every 3rd harmonic disappears, at 1/4 every 4th, and so on.</p>`,
     tasks: [
       { text: 'Hold a note and turn Width below 15%. Hear it get thin', at: 'vco.width', coach: 'Turn down slowly, and watch the blue bars grow', done: (s) => s.playing && s.p('vco.width') < 0.15 },
-      { text: 'Set Width back to around 50%', at: 'vco.width', coach: 'Double-click a knob to reset it', done: (s) => s.playing && Math.abs(s.p('vco.width') - 0.5) < 0.04 },
+      { text: 'Set Width back to around 50%', at: 'vco.width', coach: 'Double-click a knob to reset it', done: (s) => s.playing && s.seen('thin') && Math.abs(s.p('vco.width') - 0.5) < 0.04 },
       { ...cable('lfo.out', 'vco.pwm', 'Patch the LFO straight into PWM and hold a note. The sound keeps dropping out', 'Drag to PWM, then hold a note'), done: (s) => s.playing && s.has('lfo.out', 'vco.pwm') },
       cable('lfo.out', 'atv.in1', 'Tame it: patch the LFO into the attenuverter’s In 1', 'Make the voltage smaller first'),
       cable('atv.out1', 'vco.pwm', 'Patch Out 1 into PWM', 'It replaces the direct cable'),

@@ -46,10 +46,14 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
     }
   })();
   const finished = new Set(saved.finished);
+  let told = false;
   const save = () => {
     try {
       localStorage.setItem(store, JSON.stringify({ lesson: lesson.id, finished: [...finished] }));
-    } catch { /* private browsing: progress simply is not kept */ }
+    } catch { // private browsing, or no space left
+      if (finished.size && !told) toast('This browser is not saving your progress. It lasts until you leave this page.', 'warn');
+      told ||= finished.size > 0;
+    }
   };
 
   /* ---------- lesson panel ---------- */
@@ -58,8 +62,7 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
   nav.hidden = lessons.length < 2;
   lessons.forEach((l, i) => {
     nav.append(h('button', {
-      type: 'button', class: i && l.part !== lessons[i - 1].part ? 'part-start' : null, 'data-tip-title': `${i + 1}. ${l.title}`, 'data-tip': `Part: ${l.part}`,
-      'aria-label': `Lesson ${i + 1}: ${l.title}`, onclick: () => go(i),
+      type: 'button', class: i && l.part !== lessons[i - 1].part ? 'part-start' : null, 'data-tip-title': `${i + 1}. ${l.title}`, 'data-tip': `Part: ${l.part}`, onclick: () => go(i),
     }, i + 1));
   });
 
@@ -102,7 +105,9 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
   function showProgress() {
     const index = lessons.indexOf(lesson);
     [...nav.children].forEach((b, i) => {
-      b.classList.toggle('done', finished.has(lessons[i].id));
+      const done = finished.has(lessons[i].id);
+      b.classList.toggle('done', done);
+      b.setAttribute('aria-label', `Lesson ${i + 1}: ${lessons[i].title}${done ? ', done' : ''}`);
       if (i === index) b.setAttribute('aria-current', 'step');
       else b.removeAttribute('aria-current');
     });
@@ -168,30 +173,39 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
 
   /* ---------- volume ---------- */
 
-  let muted = false;
   const volume = $('#volume');
-  const applyVolume = () => engine.setVolume(muted ? 0 : volume.value / 100);
-  volume.addEventListener('input', () => {
-    muted = false;
-    $('#mute').setAttribute('aria-pressed', false);
-    applyVolume();
-  });
-  const mute = () => {
-    muted = !muted;
-    $('#mute').setAttribute('aria-pressed', muted);
-    applyVolume();
+  volume.value = view.volume;
+  const applyVolume = () => {
+    $('#mute').setAttribute('aria-pressed', view.muted);
+    engine.setVolume(view.muted ? 0 : view.volume / 100);
   };
+  const setVolume = (change) => {
+    Object.assign(view, change);
+    applyVolume();
+    saveView();
+  };
+  volume.addEventListener('input', () => setVolume({ volume: +volume.value, muted: false }));
+  const mute = () => setVolume({ muted: !view.muted });
   const louder = (by) => {
+    const silent = view.muted;
     volume.value = +volume.value + by;
     volume.dispatchEvent(new Event('input'));
+    if (silent && by < 0) mute(); // asking for less should not bring the sound back
   };
   $('#mute').addEventListener('click', mute);
   applyVolume();
 
+  // Browsers keep a page silent until the first click or key. A patch that plays by itself has started by then,
+  // but nobody could hear it, so the press that wakes the sound must not also stop it.
+  const asleep = () => engine.ctx.state !== 'running';
+  let woke = false; // did the last click do that?
+  addEventListener('pointerdown', () => { woke = asleep(); }, true);
+  const toggle = (waking = asleep()) => { if (!waking || !transport.playing()) transport.toggle(); };
+
   const playButton = $('#transport');
-  playButton.addEventListener('click', transport.toggle);
+  playButton.addEventListener('click', (e) => toggle(e.detail ? woke : asleep()));
   function showTransport() {
-    const on = transport.playing();
+    const on = !asleep() && transport.playing();
     if (playButton.dataset.on === String(on)) return;
     playButton.dataset.on = on;
     playButton.textContent = on ? '■' : '▶';
@@ -200,17 +214,17 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
 
   /* ---------- keyboard shortcuts ---------- */
 
-  addShortcut({ group: 'Listen', label: 'Play or stop', combo: 'Space', run: transport.toggle, at: '#transport' });
+  addShortcut({ group: 'Listen', label: 'Play or stop', combo: 'Space', run: () => toggle(), at: '#transport' });
   addShortcut({ group: 'Listen', label: 'Mute', combo: 'M', run: mute, at: '#mute' });
   addShortcut({ group: 'Listen', label: 'Quieter', combo: '−', run: () => louder(-5), repeat: true });
-  addShortcut({ group: 'Listen', label: 'Louder', combo: '=', run: () => louder(5), repeat: true });
+  addShortcut({ group: 'Listen', label: 'Louder', combo: '+', run: () => louder(5), repeat: true });
   addShortcut({ group: 'Lessons', label: 'Next', combo: 'N', run: () => $('#next').click(), when: () => !$('#next').hidden, at: '#next' });
-  addShortcut({ group: 'Lessons', label: 'Back', combo: 'B', run: () => $('#prev').click(), when: () => !$('#prev').disabled, at: '#prev' });
+  addShortcut({ group: 'Lessons', label: 'Back', combo: 'B', run: () => $('#prev').click(), when: () => !$('#prev').disabled, listed: () => lessons.length > 1, at: '#prev' });
   PAGES.forEach((p, i) => addShortcut({
-    group: 'Lessons', label: p.id === 'lab' ? p.name : `${p.name} course`, combo: `Shift+${i + 1}`, keys: ['Shift', i + 1], at: `#pages a:nth-child(${i + 1})`,
+    group: 'Lessons', label: p.id === 'lab' ? p.name : `${p.name} course`, combo: `Shift+${i + 1}`, at: `#pages a:nth-child(${i + 1})`,
     run: () => p.id !== page && setTimeout(() => (location.href = p.href), 150), // long enough to see it flash
   }));
-  const viewKey = (label, key, at, run) => addShortcut({ group: 'View', label, combo: `Shift+${key}`, keys: ['Shift', key], at, run });
+  const viewKey = (label, key, at, run) => addShortcut({ group: 'View', label, combo: `Shift+${key}`, at, run });
   viewKey('Waveform', 'W', '[data-screen=wave]', () => toggleScreen('wave'));
   viewKey('Harmonics', 'H', '[data-screen=spectrum]', () => toggleScreen('spectrum'));
   viewKey('Spectrogram', 'S', '[data-screen=spectrogram]', () => toggleScreen('spectrogram'));
@@ -220,16 +234,27 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
   /* ---------- the hint that points at what to do next ---------- */
 
   const coach = $('#coach');
+  let pointed = null;
   function placeCoach(task) {
     const busy = document.body.matches('.turning, .patching, .sizing, .moving, .mystery') || $('.testing') || tooltips.visible() || $('#welcome').open;
-    const target = !task || busy ? null : document.querySelector(`[data-key="${task.at}"]`);
+    // at: a control, or several to take the first that is on screen
+    const target = !task || busy ? null : [task.at].flat().map((at) => document.querySelector(`[data-key="${at}"]`)).find((el, i, all) => el?.offsetWidth || i === all.length - 1);
+    // On a small window the workspace scrolls. Bring the control into it once, when its task begins.
+    const panel = target?.closest('.workspace, .bench-view');
+    if (task !== pointed && target) {
+      pointed = task;
+      const [a, b] = [target, panel].map((el) => el?.getBoundingClientRect());
+      if (b) panel.scrollTop += a.bottom > b.bottom ? a.bottom - b.bottom + 60 : Math.min(0, a.top - b.top - 12);
+    }
     const r = target?.getBoundingClientRect();
-    const visible = r?.width && r.bottom > 0 && r.top < innerHeight && r.left < innerWidth && r.right > 0;
+    const room = panel?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight };
+    const middleY = r && (r.top + r.bottom) / 2;
+    const visible = r?.width && r.left < innerWidth && r.right > 0 && middleY > Math.max(0, room.top) && middleY < Math.min(innerHeight, room.bottom);
     coach.classList.toggle('show', !!visible);
     if (!visible) return;
     if (coach.textContent !== task.coach) coach.textContent = task.coach;
     const { offsetWidth: w, offsetHeight: ht } = coach;
-    const below = r.bottom + ht + 14 < innerHeight;
+    const below = !task.above && r.bottom + ht + 14 < innerHeight;
     const middle = r.left + r.width / 2;
     const left = Math.max(8, Math.min(innerWidth - w - 8, middle - w / 2));
     coach.classList.toggle('above', !below);
@@ -259,10 +284,13 @@ export function createCourse({ page, welcome, store, lessons, engine, state, tra
     };
     initSettings({
       playIntro,
-      restart: lessons.length > 1 && (() => {
-        finished.clear();
-        go(0);
-      }),
+      restart: lessons.length > 1 && {
+        done: () => finished.size,
+        run() {
+          finished.clear();
+          go(0);
+        },
+      },
     });
     midiIn.resume();
     if (view.intro === 'always' || (view.intro === 'first' && !view.introSeen)) playIntro().then(offerMidi);

@@ -104,7 +104,7 @@ export function knob(key, spec, engine) {
   const el = h('div', {
     class: 'knob', role: 'slider', tabindex: 0, 'data-key': key, 'data-stage': spec.stage,
     'data-tip-title': spec.label, 'data-tip': `${spec.tip} Drag or scroll. Double-click to reset.`,
-    'aria-label': spec.label, 'aria-valuemin': spec.min, 'aria-valuemax': spec.max,
+    'aria-label': spec.label, 'aria-valuemin': Math.min(spec.min, spec.max), 'aria-valuemax': Math.max(spec.min, spec.max),
   }, h('span', { class: 'label' }, spec.label), dial, readout);
 
   const show = () => {
@@ -142,8 +142,10 @@ export function knob(key, spec, engine) {
   el.addEventListener('dblclick', () => engine.set(key, spec.value));
   el.addEventListener('keydown', (e) => {
     const n = toNorm(spec, engine.params[key]);
+    const step = e.shiftKey ? 0.004 : 0.02;
+    if (e.key === 'Delete' || e.key === 'Backspace') return engine.set(key, spec.value);
     const to = {
-      ArrowUp: n + 0.02, ArrowRight: n + 0.02, ArrowDown: n - 0.02, ArrowLeft: n - 0.02,
+      ArrowUp: n + step, ArrowRight: n + step, ArrowDown: n - step, ArrowLeft: n - step,
       PageUp: n + 0.1, PageDown: n - 0.1, Home: 0, End: 1,
     }[e.key];
     if (to === undefined) return;
@@ -183,6 +185,9 @@ export function choice(key, spec, engine) {
 
 /* ---------- tooltips ---------- */
 
+// Anything with a tip, or with a shortcut to name. A button that opens a panel shows that instead.
+const TIPS = '[data-tip], [data-keys]:not([aria-controls])';
+
 export function initTooltips() {
   const title = h('strong');
   const body = h('span');
@@ -201,7 +206,7 @@ export function initTooltips() {
     if (document.body.matches('.turning, .patching, .sizing, .moving')) return;
     owner = el;
     title.textContent = el.dataset.tipTitle ?? '';
-    body.textContent = el.dataset.tip;
+    body.textContent = [el.dataset.tip, el.dataset.keys && `Shortcut: ${el.dataset.keys}.`].filter(Boolean).join(' ');
     if (el.dataset.stage) tip.dataset.stage = el.dataset.stage;
     else delete tip.dataset.stage;
     tip.hidden = false;
@@ -214,13 +219,13 @@ export function initTooltips() {
   };
 
   document.addEventListener('pointerover', (e) => {
-    const el = e.target.closest?.('[data-tip]');
+    const el = e.target.closest?.(TIPS);
     if (el === owner) return;
     hide();
     if (el) timer = setTimeout(show, 350, el);
   });
   document.addEventListener('focusin', (e) => {
-    const el = e.target.closest?.('[data-tip]');
+    const el = e.target.closest?.(TIPS);
     hide();
     if (el?.matches(':focus-visible')) show(el);
   });

@@ -3,6 +3,7 @@
 import { h, knobs } from './ui.js';
 import { view, saveView } from './view.js';
 import { midiIn, WHY_NOT } from './midi-in.js';
+import { addEscape, setShortcuts } from './shortcuts.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -30,9 +31,12 @@ export function midiStatus() {
 
 const INTRO = [['first', 'First visit', 'Shows it once, and again if you clear this site’s data.'], ['always', 'Every visit', 'Shows it each time a page loads.'], ['off', 'Never', 'Goes straight to the lesson.']];
 
+const KEYS = [[true, 'On', 'Single keys do things: Space plays, N goes to the next lesson, and the letters play the piano.'], [false, 'Off', 'Choose this if you dictate, or if your screen reader needs the letters. Click the piano, or Tab to it, to play it with the letters.']];
+
 export function initSettings({ playIntro, restart }) {
   const panel = $('#settings');
   const intro = INTRO.map(([value, label, tip]) => h('button', { type: 'button', 'data-tip': tip, 'data-tip-title': label, onclick: () => { view.intro = value; saveView(); show(); } }, label));
+  const keys = KEYS.map(([on, label, tip]) => h('button', { type: 'button', 'data-tip': tip, 'data-tip-title': label, onclick: () => { setShortcuts(on); show(); } }, label));
   const learn = h('button', { type: 'button', onclick: () => { panel.hidePopover(); midiIn.learn(true); } }, 'Link a knob');
   const clear = h('button', { type: 'button', onclick: () => midiIn.clearMap() }, 'Forget all links');
   const note = h('p', { class: 'small' });
@@ -43,6 +47,9 @@ export function initSettings({ playIntro, restart }) {
   const links = h('div', { class: 'links' }, note, h('div', { class: 'row-buttons' }, learn, clear));
   const show = () => {
     INTRO.forEach(([value], i) => intro[i].setAttribute('aria-pressed', view.intro === value));
+    KEYS.forEach(([on], i) => keys[i].setAttribute('aria-pressed', view.shortcuts === on));
+    if (view.shortcuts) $('#keys').removeAttribute('tabindex');
+    else $('#keys').tabIndex = 0;
     const { state, names, learning, picked, map } = midiIn;
     links.hidden = state !== 'on';
     clear.disabled = !map.size;
@@ -53,14 +60,31 @@ export function initSettings({ playIntro, restart }) {
     document.body.classList.toggle('linking', learning);
   };
   midiIn.addEventListener('change', show);
+  addEscape(() => midiIn.learning && (midiIn.learn(false), true));
+
+  // The ticks cannot be brought back, so the button asks once more.
+  const startOver = h('button', { type: 'button', onclick: () => {
+    const n = restart.done();
+    if (n && !startOver.dataset.sure) {
+      startOver.dataset.sure = true;
+      startOver.textContent = `Yes, clear ${n} finished lesson${n === 1 ? '' : 's'}`;
+      return;
+    }
+    panel.hidePopover();
+    restart.run();
+  } });
+  const calm = () => { delete startOver.dataset.sure; startOver.textContent = 'Start over'; };
+  panel.addEventListener('toggle', calm);
+  calm();
 
   panel.append(
     h('h2', {}, 'Settings'),
     h('section', {}, h('h3', {}, 'MIDI controller'), midiStatus(), links),
     h('section', {}, h('h3', {}, 'Opening screen'), h('div', { class: 'options' }, intro),
       h('div', { class: 'row-buttons' }, h('button', { type: 'button', onclick: () => { panel.hidePopover(); playIntro(); } }, 'Play it now'))),
+    h('section', {}, h('h3', {}, 'Keyboard shortcuts'), h('div', { class: 'options' }, keys)),
     restart ? h('section', {}, h('h3', {}, 'This course'), h('p', { class: 'small' }, 'Clears your ticks for this course and goes back to lesson 1.'),
-      h('div', { class: 'row-buttons' }, h('button', { type: 'button', onclick: () => { panel.hidePopover(); restart(); } }, 'Start over'))) : '');
+      h('div', { class: 'row-buttons' }, startOver)) : '');
   show();
 }
 
@@ -75,4 +99,5 @@ export function offerMidi() {
       h('button', { type: 'button', class: 'main', onclick: () => { close(); midiIn.connect(); $('#settings').showPopover(); } }, 'Connect it'),
       h('button', { type: 'button', onclick: close }, 'Not now')));
   document.body.append(card);
+  addEscape(() => card.isConnected && (close(), true));
 }

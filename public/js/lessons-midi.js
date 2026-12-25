@@ -63,7 +63,7 @@ export const MIDI_LESSONS = [
       <p class="fact">128 steps is fine for volume. On a filter sweep with high resonance you may hear the steps, which is called <b>zipper noise</b>.</p>`,
     tasks: [
       { text: 'Press Learn next to Cutoff, then turn knob A', at: 'learn.cutoff', coach: 'Press Learn, then turn a knob', done: (s) => s.seen('learned:cutoff') },
-      { text: 'Hold a note and sweep the cutoff with that knob', at: 'knob.a', coach: 'Hold a key and turn', done: (s) => s.playing && s.seen('moved:cutoff') },
+      { text: 'Hold a note and sweep the cutoff with that knob', at: 'knob.a', coach: 'Hold a key and turn', done: (s) => s.seen('heard:cutoff') },
       { text: 'Map a different knob to Release or Volume', at: 'learn.release', coach: 'Learn again, then turn another knob', done: (s) => s.seen('learned:release') || s.seen('learned:level') },
       { text: 'Raise the modulation wheel. It is CC 1, and already mapped to vibrato', at: 'wheel.mod', coach: 'Up', done: (s) => s.seen('moved:vibrato') },
     ],

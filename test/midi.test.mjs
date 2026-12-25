@@ -34,3 +34,10 @@ test('a clock is high for the first half of each pulse', () => {
   assert.deepEqual([0, 0.3, 0.6, 1.1].map((b) => clockHigh(b)), [true, true, false, true]);
   assert.deepEqual([0, 0.1, 0.2, 0.3].map((b) => clockHigh(b, 4)), [true, true, false, true]);
 });
+
+test('every message a controller can send has a description', () => {
+  for (let status = 0x80; status < 0x100; status++) {
+    const { name, bytes } = m.describe([status, 60, 100]);
+    assert.ok(name && bytes.every(Boolean), status.toString(16));
+  }
+});

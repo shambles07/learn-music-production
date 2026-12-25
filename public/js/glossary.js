@@ -146,7 +146,7 @@ const TERMS = [
   ['program change', 'A message that picks a sound by number.'],
   ['channel pressure', 'One value for how hard you lean on the keys after pressing them. Also called aftertouch.'],
   ['poly pressure', 'Like Channel Pressure, but separate for each key.'],
-  ['sysex|system exclusive', 'Messages of any length that only one maker’s gear understands.'],
+  ['sysex|system exclusive', 'Messages of any length. Most of them are only understood by one maker’s gear.'],
   ['song position', 'Tells every machine where in the song to continue.'],
   ['real-time', 'Messages such as the clock, which may cut in between others so that they are never late.'],
   ['serial', 'One after the other, in single file.'],

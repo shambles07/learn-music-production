@@ -72,6 +72,7 @@ export function describe([first, a, b, ...rest]) {
   }
   if (first === 0xf2) return { type: 'position', name: 'Song Position', text: `sixteenth note ${a + b * 128}`, bytes: ['Song Position', 'position, fine', 'position, coarse'] };
   if (first === 0xf0) return { type: 'sysex', name: 'System Exclusive', text: 'identity request', bytes: ['SysEx begins', 'not real time', 'any device', 'general information', 'identity request', 'SysEx ends'].slice(0, 3 + rest.length) };
+  if (first >= 0xf0) return { type: 'system', name: 'System message', text: 'for everyone, no channel', bytes: ['System message', 'data', 'data'] };
   const channel = (first & 15) + 1;
   const read = {
     0x8: () => ['noteoff', 'Note Off', noteName(a), [`note ${a} = ${noteName(a)}`, `release speed ${b}`]],

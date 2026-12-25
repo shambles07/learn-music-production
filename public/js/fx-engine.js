@@ -159,12 +159,16 @@ export class FxEngine extends EventTarget {
     clearTimeout(this.rewiring);
     this.rewiring = setTimeout(() => {
       this.send.disconnect();
-      for (const id of this.chain) this.units[id].out.disconnect();
+      for (const id of this.chain) {
+        this.units[id].out.disconnect();
+        this.units[id].out.connect(this.kit.silent); // its echoes die away unheard, and do not wait for its return
+      }
       this.chain = ids;
       let tail = this.send;
       for (const id of ids) {
         tail.connect(this.units[id].in);
         tail = this.units[id].out;
+        tail.disconnect();
       }
       tail.connect(this.out);
       this.kit.glide(this.out.gain, 1, 0.01);

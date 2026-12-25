@@ -297,7 +297,7 @@ const { start, record, check } = createCourse({
     for (const [k, v] of Object.entries({ ...DEFAULTS, ...m.params })) engine.set(k, v);
     opening = false;
     engine.reset(m.listen, m.sounds);
-    engine.direct = m.panel === 'yours';
+    engine.direct = { yours: 'all', map: 'knobs' }[m.panel];
     if (m.panel === 'studio' || m.panel === 'yours') engine.map[74] = 'cutoff';
     if (m.panel === 'bend') engine.parts[1].range = engine.params['bend.range'];
     notes = new Set();
@@ -373,7 +373,10 @@ engine.addEventListener('change', ({ detail: d }) => {
     if (kind === 0xb || kind === 0xe) record('moved');
   }
   if (d.type === 'learned') record(`learned:${d.target}`);
-  if (d.type === 'moved') record(`moved:${d.target}`);
+  if (d.type === 'moved') {
+    record(`moved:${d.target}`);
+    if (engine.held.length) record(`heard:${d.target}`);
+  }
   if ((d.type === 'learned' || d.type === 'moved') && current.midi.panel === 'map') showMap();
   if (!opening) check(d.type === 'note');
 });

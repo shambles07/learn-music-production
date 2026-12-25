@@ -59,7 +59,7 @@ This covers the maths: tuning, wave harmonics, filter slopes, envelopes, LFO sha
 | `public/js/modules.js` | Every module's knobs, jacks, default values and tooltips |
 | `public/js/engine.js` | The sound: Web Audio nodes, cables, envelopes, LFO, clock, sequencer |
 | `public/js/rack.js` | The patch bay: drawing, moving, turning and minimizing modules, and dragging cables |
-| `public/js/lab-mode.js` | The Lab page: choosing modules, starting points, undo and saving |
+| `public/js/lab-mode.js` | The Lab page: choosing modules, starting points, undo, redo and saving |
 | `public/js/lab.js` | The harmonics lab, a Synthesis lesson |
 | `public/js/ear-test.js` | "Name that wave", the listening quiz |
 | **Effects** | |

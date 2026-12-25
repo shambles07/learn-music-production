@@ -118,6 +118,11 @@ button:disabled { opacity: .4; cursor: default; }
 .label { font-size: 11px; font-weight: 500; color: var(--soft); }
 input[type=range] { accent-color: var(--ink); min-width: 0; }
 
+/* the first stop for Tab: past the header and the lesson */
+#skip { position: absolute; text-decoration: none; z-index: 40; left: 12px; top: -60px; padding: 8px 14px; border-radius: 6px; background: #ffd27a; color: var(--dark); font-weight: 600; }
+#skip:focus { top: 9px; }
+#stage:focus { outline: 0; }
+
 /* ---------- header ---------- */
 #top { display: flex; align-items: center; gap: 24px; padding: 10px 20px 8px; background: var(--bar); color: #fff; }
 #top h1 { display: flex; align-items: center; gap: 7px; font-size: 16px; white-space: nowrap; }
@@ -162,7 +167,7 @@ input[type=range] { accent-color: var(--ink); min-width: 0; }
   content: attr(data-shift) / ""; position: absolute; z-index: 1; left: 50%; top: -10px; translate: -50%; min-width: 17px; padding: 0 4px;
   border: 1px solid #0b0c0f; border-bottom-width: 2px; border-radius: 4px; background: #ffd27a; color: var(--dark); font: 700 11.5px/13px var(--body); text-align: center; pointer-events: none;
 }
-:is(#top, .pager) .hit { animation: hit .45s ease-out; }
+:is(#top, .pager, .bench-tools) .hit { animation: hit .45s ease-out; }
 
 /* the list of shortcuts: floats while pointing at its icon, takes its own column when pinned */
 #shortcuts { display: none; overflow-y: auto; padding: 16px 16px 20px; background: var(--paper); font-size: 14px; }
@@ -173,7 +178,7 @@ input[type=range] { accent-color: var(--ink); min-width: 0; }
 }
 #shortcuts h2 { font-size: 18px; }
 #shortcuts h3 { font-size: 13px; margin: 14px 0 3px; color: var(--soft); }
-#shortcuts section:not(:has(li)) { display: none; }
+#shortcuts section:not(:has(li:not([hidden]))) { display: none; }
 #shortcuts-note { margin: 4px 0 0; font-size: 13px; color: var(--soft); }
 #shortcuts ul { list-style: none; margin: 0; padding: 0; }
 #shortcuts li { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 -8px; padding: 3px 8px; border-radius: 4px; }
@@ -573,7 +578,7 @@ kbd { font: 600 13px var(--body); border: 1px solid var(--edge); border-bottom-w
 .wheel { position: relative; flex: 1; min-height: 0; width: 30px; border-radius: 4px; overflow: hidden; cursor: ns-resize; touch-action: none; background: linear-gradient(#0b0c0f, #2b2e35 50%, #0b0c0f); box-shadow: inset 0 0 0 1px #40454d; }
 .wheel i { position: absolute; left: 3px; right: 3px; height: 12px; top: calc((1 - var(--at, .5)) * (100% - 12px)); border-radius: 4px; background: var(--odd); box-shadow: 0 1px 3px #000a; }
 .wheel[data-key="wheel.bend"]::before { content: ""; position: absolute; left: 0; right: 0; top: calc(50% - .5px); height: 1px; background: #d5d8dc; }
-#wheels :focus-visible { outline-color: #fff; }
+#wheels :focus-visible, #keys:focus { outline-color: #fff; }
 #keys { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; gap: 2px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
 .key { flex: 1; min-width: 0; background: var(--ivory); color: #6b727c; border-radius: 0 0 3px 3px; display: grid; place-items: end center; padding-bottom: 5px; font-size: 13px; font-weight: 600; }
 .key.black { position: absolute; top: 0; height: 58%; background: #26292f; color: #fff; border: 2px solid var(--bar); border-top: 0; z-index: 1; }
@@ -717,6 +722,7 @@ html:has(#welcome[open]) { overflow: hidden; }
 .study .module { flex: 1 1 auto; min-width: 0; animation: none; }
 .study .choices, .board .choices { justify-content: center; flex-wrap: wrap; gap: 6px 14px; }
 .study .choices .choice { flex: 0 1 auto; }
+.study .options { flex-wrap: wrap; }
 .study .options button { padding: 4px 9px; font-size: 13px; }
 .fx-shift .knob, .fx-copy .knob { width: 92px; }
 .flow-chart { flex: 0 1 390px; min-width: 0; background: var(--paper); border-radius: 5px; padding: 8px 12px; display: grid; align-items: center; box-shadow: 0 0 0 1px var(--line); }

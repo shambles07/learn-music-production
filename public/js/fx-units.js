@@ -27,8 +27,11 @@ const VERB_LEVEL = { room: 1.2, hall: 1.6, plate: 2.8, spring: 1.3 }; // set by 
 
 export function createKit(ctx) {
   UNITS.crush.controls.divide.fmt = (v) => `${(ctx.sampleRate / Math.round(v) / 1000).toFixed(1)} kHz`; // depends on the sound card
+  const silent = new GainNode(ctx, { gain: 0 });
+  silent.connect(ctx.destination);
   const kit = {
     ctx,
+    silent, // keeps whatever is connected to it running, unheard
     gain: (value = 1) => new GainNode(ctx, { gain: value }),
     delay: (max = 1) => new DelayNode(ctx, { maxDelayTime: max, delayTime: 0 }),
     glide: (param, value, smooth = 0.015) => param.setTargetAtTime(value, ctx.currentTime, smooth),
@@ -41,6 +44,7 @@ export function createKit(ctx) {
         const a = 2 * Math.PI * o;
         const wave = ctx.createPeriodicWave(new Float32Array([0, Math.sin(a)]), new Float32Array([0, Math.cos(a)]), { disableNormalization: true });
         const osc = new OscillatorNode(ctx, { periodicWave: wave, frequency: speed });
+        osc.connect(silent); // without a way out it would not start turning yet, and the pictures would run ahead of the sound
         osc.start();
         return osc;
       });
@@ -494,7 +498,7 @@ export const UNITS = {
     flow: { box: 'Round off', through: true },
     controls: {
       bits: { label: 'Bits', min: 1, max: 16, value: 16, fmt: (v) => `${Math.round(v)} bit`, tip: 'How finely each measurement is stored. Each bit you remove halves the number of possible levels.' },
-      divide: { label: 'Sample rate', min: 1, max: 48, log: true, value: 1, tip: 'How often the wave is measured. Fewer measurements each second make wider steps.' },
+      divide: { label: 'Sample rate', min: 48, max: 1, log: true, value: 1, tip: 'How often the wave is measured. Fewer measurements each second make wider steps.' },
       mix: mix(1),
     },
     build(kit) {

@@ -271,7 +271,7 @@ export const LESSONS = [
   },
   {
     id: 'play', part: 'Play', title: 'Your synth',
-    rack: { modules: [...ALL, 'wheels', 'keytrack'], cables: FULL, params: { 'vcf.track': 0 } },
+    rack: { modules: [...ALL, 'wheels', 'keytrack'], cables: FULL, params: { 'vcf.cutoff': 400, 'vcf.res': 0.25, 'vcf.amt': 3 } },
     recipes: true,
     body: `
       <p>You built a complete subtractive synthesizer. Nearly every analog synth follows this path:</p>

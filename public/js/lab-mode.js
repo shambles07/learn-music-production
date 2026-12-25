@@ -5,6 +5,7 @@ import { FULL, RECIPES } from './lessons.js';
 import { LFO_RECIPES } from './lessons-lfo.js';
 import { MODULAR_RECIPES, CLEAN } from './lessons-modular.js';
 import { h } from './ui.js';
+import { addShortcut, REDO } from './shortcuts.js';
 
 const STORE = 'first-patch-lab';
 const EXTRAS = ['everything', 'wheels']; // show every jack and knob, and the wheels
@@ -61,13 +62,9 @@ export const LAB_LESSONS = [{
 }];
 
 export function createLab({ engine, rack, showKeyboard }) {
-  let modules = first.modules;
-  let undo = null;
+  let { modules } = first;
   const buttons = {};
-  const back = h('button', { type: 'button', onclick: () => { const to = undo; keep(); load(to); } }, 'Undo');
-
   const now = () => ({ modules, cables: [...engine.cables].map(([to, from]) => [from, to]), params: { ...engine.params } });
-  const keep = () => { undo = now(); };
 
   let timer = 0;
   const save = () => {
@@ -81,43 +78,87 @@ export function createLab({ engine, rack, showKeyboard }) {
   }
   addEventListener('pagehide', () => timer && store());
 
+  /* ---------- undo ---------- */
+
+  const past = [];
+  const future = [];
+  let latest; // the bench after the last change
+  const touched = new Set(); // what is changing right now
+  let turning = { what: null, at: 0 }; // the knob turned last, and when
+
+  // Everything that happens in one go is one step: taking a module away also takes its cables. So is one turn of a knob.
+  function changed(what) {
+    if (!touched.size) queueMicrotask(commit);
+    touched.add(what);
+  }
+  function commit() {
+    if (!touched.size) return; // it was an undo
+    const what = [...touched].join();
+    touched.clear();
+    const same = what === turning.what && performance.now() - turning.at < 1000;
+    turning = { what: what in engine.params ? what : null, at: performance.now() };
+    if (!same) past.push(latest);
+    if (past.length > 100) past.shift();
+    future.length = 0;
+    settle();
+  }
+  function settle() {
+    latest = now();
+    undo.disabled = !past.length;
+    redo.disabled = !future.length;
+    save();
+  }
+  function step(from, to) {
+    to.push(latest);
+    load(from.pop());
+    touched.clear();
+    turning.what = null;
+    settle();
+  }
+  const undo = h('button', { type: 'button', onclick: () => step(past, future) }, 'Undo');
+  const redo = h('button', { type: 'button', onclick: () => step(future, past) }, 'Redo');
+
+  /* ---------- the bench ---------- */
+
   function show(ids) {
     modules = inOrder(ids);
     for (const [to, from] of [...engine.cables]) if ([to, from].some((key) => !modules.includes(key.split('.')[0]))) engine.disconnect(to);
     rack.show([...modules, ...EXTRAS], [], 'lab');
     showKeyboard(modules.includes('keys'));
     for (const [id, b] of Object.entries(buttons)) b.setAttribute('aria-pressed', modules.includes(id));
-    back.disabled = !undo;
-    save();
+    changed('modules');
   }
+  // Only what differs, so that undoing a knob does not interrupt the sound.
   function load({ modules: ids, cables, params }) {
-    engine.setPatch([]);
+    const want = new Map(cables.map(([from, to]) => [to, from]));
+    for (const [to, from] of [...engine.cables]) if (want.get(to) !== from) engine.disconnect(to);
     for (const [k, v] of Object.entries({ ...defaults(), ...params })) engine.set(k, v);
-    show(ids);
-    engine.setPatch(cables);
+    if (inOrder(ids).join() !== modules.join()) show(ids);
+    for (const [to, from] of want) engine.connect(from, to);
   }
-  const toggle = (id) => {
-    keep();
-    show(modules.includes(id) ? modules.filter((m) => m !== id) : [...modules, id]);
-  };
+  const toggle = (id) => show(modules.includes(id) ? modules.filter((m) => m !== id) : [...modules, id]);
   rack.onRemove = toggle;
 
   document.querySelector('#picker').append(
     ...Object.entries(GROUPS).map(([name, ids]) => h('section', {}, h('h4', {}, name), h('div', { class: 'chips' }, ids.map((id) => (buttons[id] = h('button', {
       type: 'button', style: `--c: var(--m-${MODULES[id].kind})`, 'data-tip-title': MODULES[id].name, 'data-tip': MODULES[id].tip, 'aria-pressed': false, onclick: () => toggle(id),
     }, MODULES[id].name)))))),
-    h('div', { class: 'bench-tools' }, back,
-      h('button', { type: 'button', onclick: () => { keep(); engine.setPatch([]); show(modules); } }, 'Unplug all'),
-      h('button', { type: 'button', onclick: () => { keep(); show([]); } }, 'Empty the bench')));
+    h('div', { class: 'bench-tools' }, undo, redo,
+      h('button', { type: 'button', onclick: () => engine.setPatch([]) }, 'Unplug all'),
+      h('button', { type: 'button', onclick: () => show([]) }, 'Empty the bench')));
+  addShortcut({ group: 'Lab', label: 'Undo', combo: 'Mod+Z', run: () => undo.click(), when: () => past.length > 0, listed: () => true, repeat: true, at: undo });
+  addShortcut({ group: 'Lab', label: 'Redo', combo: REDO, run: () => redo.click(), when: () => future.length > 0, listed: () => true, repeat: true, at: redo });
 
-  engine.addEventListener('change', ({ detail: { type } }) => ['param', 'cable', 'uncable'].includes(type) && save());
   show(modules);
+  touched.clear();
+  settle();
+  engine.addEventListener('change', ({ detail: d }) => {
+    if (d.type === 'param') changed(d.key);
+    if (d.type === 'cable' || d.type === 'uncable') changed('cables');
+  });
 
   return {
     // A recipe names its cables. The modules follow from those.
-    start({ cables, params }) {
-      keep();
-      load({ modules: cables.flat().map((key) => key.split('.')[0]), cables, params });
-    },
+    start: ({ cables, params }) => load({ modules: cables.flat().map((key) => key.split('.')[0]), cables, params }),
   };
 }
