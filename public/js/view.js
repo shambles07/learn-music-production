@@ -303,7 +303,7 @@ export function initView() {
   setLesson();
 
   const bottom = separator(false, 'Resize the screens', {
-    begin() { from = $('#scopes').clientHeight; },
+    begin() { from = $('#scopes').offsetHeight; }, // the height it is given includes its border
     move(d) {
       const room = $('#stage').clientHeight - $('#keyboard').offsetHeight - 180;
       view.height[view.layout] = clamp(from - d, 90, room);

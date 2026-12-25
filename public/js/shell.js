@@ -37,7 +37,7 @@ export function buildShell({ page, workspaces }) {
     <header id="top">
       <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 21L15 9V21L27 9V21"/></svg>Learn Synth Lab</h1>
       <nav id="pages" aria-label="Courses">${PAGES.map((p) =>
-        `<a href="${p.href}"${p.id === page ? ' aria-current="page"' : ''}>${p.name}</a>`).join('')}</nav>
+        `<a href="${p.href}" data-page="${p.id}"${p.id === page ? ' aria-current="page"' : ''}>${p.name}</a>`).join('')}</nav>
       <nav id="steps" aria-label="Lessons"></nav>
       <div id="tools">
         <div id="screens" role="group" aria-label="Screens">
