@@ -1,3 +1,0 @@
-kind: Fixed
-body: The test command, and the release workflow that uses it, now also work on Node 24.
-time: 2026-12-24T14:55:20.309668-06:00

@@ -1,3 +1,0 @@
-kind: Changed
-body: 'The oscillator no longer has Bend, Bend range and PWM knobs. Its FM input follows one volt per octave and its PWM input adds straight to Width, so you set the amount by patching an attenuverter, as on real modular gear. The amplifier''s Tremolo knob and LFO input are gone too: tremolo is now a second amplifier, driven by the LFO through the attenuverter. The Modulation and Modular lessons and recipes now teach it this way.'
-time: 2026-12-24T15:16:06.392839-06:00

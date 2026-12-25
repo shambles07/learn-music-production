@@ -1,3 +1,0 @@
-kind: Changed
-body: Sound is prepared about 21 ms ahead instead of 5 ms, so a busy computer is less likely to make it crackle.
-time: 2026-12-24T20:47:59.17326-06:00
