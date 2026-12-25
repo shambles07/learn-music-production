@@ -1,3 +1,0 @@
-kind: Fixed
-body: The first press of Play after a reload starts the sound instead of stopping it.
-time: 2026-12-25T09:12:10.050475-06:00
