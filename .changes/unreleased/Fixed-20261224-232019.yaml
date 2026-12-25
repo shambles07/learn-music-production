@@ -1,3 +1,0 @@
-kind: Fixed
-body: The volume control no longer runs off the right edge in windows about 1700 to 1840 pixels wide.
-time: 2026-12-24T23:20:19.001069-06:00
