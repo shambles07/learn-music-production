@@ -6,6 +6,7 @@ import { LFO_RECIPES } from './lessons-lfo.js';
 import { MODULAR_RECIPES, CLEAN } from './lessons-modular.js';
 import { createPatches } from './patches.js';
 import { h, knownParams, toast } from './ui.js';
+import { icon, MODULE_ICONS, UNDO, REDO as REDO_ICON, UNPLUG, BIN } from './icons.js';
 import { addShortcut, REDO } from './shortcuts.js';
 import { view, knownRack } from './view.js';
 
@@ -14,20 +15,20 @@ const EXTRAS = ['everything', 'wheels']; // show every jack and knob, and the wh
 // The list to choose modules from, with what each is good for in a few words.
 const SHELVES = {
   'Play and time': {
-    keys: 'Your keys as voltages: which note, and when.', clock: 'Steady pulses, like a metronome.', seq: 'Eight notes that play themselves.',
+    keys: 'Your keys as voltages: which note, and when.', clock: 'Steady pulses, like a metronome, at five speeds.', seq: 'Eight notes that play themselves.',
   },
   'Sound sources': {
     vco: 'Sine, triangle, saw or pulse. The raw material.', vco2: 'Fewer jacks, but it goes from very slow to very high.',
   },
   Modulation: {
-    lfo: 'A slow wave that turns a knob for you.', env: 'Shapes the volume of each note.', fenv: 'The same module, set up to move a filter.',
+    lfo: 'A slow wave that turns any knob for you.', env: 'Shapes the volume of each note.', fenv: 'The same module, set up to move a filter.',
   },
   'Filter and volume': {
     vcf: 'Takes harmonics away.', vca: 'A volume knob turned by a voltage.',
   },
   'Mix and route': {
     sum: 'Adds three sounds together.', ring: 'Multiplies two signals. With sounds: ring modulation.', mult: 'Copies one signal to three places.',
-    atv: 'Makes a signal smaller, flips it or shifts it.', track: 'A voltage that depends on the key you play.', out: 'Another way out to your speakers.',
+    atv: 'Makes a signal smaller or larger, flips it or shifts it.', track: 'A voltage that depends on the key you play.', out: 'Another way out to your speakers.',
   },
   Effects: {
     drive: 'Distortion, from warm to harsh.', crush: 'Fewer bits and a lower sample rate.', chorus: 'A second voice, slightly out of tune.', flanger: 'A sweeping, hollow whoosh.',
@@ -46,6 +47,11 @@ export const LAB_RECIPES = [
   ...find(LFO_RECIPES, 'Wobble bass', 'Tremolo piano'),
   ...find(MODULAR_RECIPES, 'Bassline', 'Clockwork bells'),
   ...find(MODULAR_RECIPES, 'Growl').map((r) => ({ ...r, why: 'Audio-rate modulation. The simple oscillator bends the first one 73 times a second, and new frequencies appear.' })),
+  {
+    name: 'Clocked wobble', why: 'A clock keeps the LFO in step with the notes. A second LFO, one turn every four beats, changes how many wobbles fit in a note. Look for the cable that goes into a knob.',
+    cables: [['clock.x1', 'seq.clock'], ['seq.pitch', 'vco.voct'], ['seq.gate', 'env.gate'], ['env.out', 'vca.cv'], ['vco.out', 'vcf.in'], ['vcf.out', 'vca.in'], ['vca.out', 'out.in'], ['clock.x1', 'lfo.clock'], ['lfo.out', 'vcf.lfo'], ['clock.a', 'lfo:2.clock'], ['lfo:2.out', 'atv.in1'], ['atv.out1', 'lfo.ratio']],
+    params: { ...CLEAN, 'vco.wave': 'sawtooth', 'vco.tune': 65.406, 'vcf.cutoff': 380, 'vcf.res': 0.45, 'vcf.lfoamt': 2.2, 'clock.tempo': 132, 'clock.ra': -3, 'lfo.ratio': 2, 'lfo.phase': 270, 'lfo:2.shape': 'triangle', 'atv.amt1': 2, 'env.a': 0.005, 'env.d': 0.3, 'env.s': 0.9, 'env.r': 0.12, ...Object.fromEntries([0, 0, 3, 0, 7, 5, 3, -2].map((v, i) => [`seq.s${i + 1}`, v])) },
+  },
   {
     name: 'Space echo', why: 'It plays itself. The sequencer runs a short pluck through drive, delay and reverb. Try the effects in another order.',
     cables: [['clock.x2', 'seq.clock'], ['seq.pitch', 'vco.voct'], ['seq.gate', 'env.gate'], ['env.out', 'vca.cv'], ['vco.out', 'vcf.in'], ['vcf.out', 'vca.in'], ['vca.out', 'drive.in'], ['drive.out', 'echo.in'], ['echo.out', 'verb.in'], ['verb.out', 'out.in']],
@@ -76,6 +82,7 @@ export const LAB_LESSONS = [{
   rack: { modules: [...first.modules, ...EXTRAS], cables: first.cables, params: { ...defaults(first.modules), ...first.params } },
   body: `
     <p>No tasks here. Add any module, as often as you like, and patch it however you want. The bench is kept in this browser as you go.</p>
+    <p>A signal can turn any knob for you. Drop a cable on the knob, or in the small socket beside it.</p>
     <div id="picker"></div>`,
 }];
 
@@ -141,8 +148,9 @@ export function createLab({ engine, rack, showKeyboard }) {
     going.what = null;
     settle();
   }
-  const undo = h('button', { type: 'button', onclick: () => step(past, future) }, 'Undo');
-  const redo = h('button', { type: 'button', onclick: () => step(future, past) }, 'Redo');
+  const button = (label, d, onclick) => h('button', { type: 'button', html: icon(d), onclick }, label);
+  const undo = button('Undo', UNDO, () => step(past, future));
+  const redo = button('Redo', REDO_ICON, () => step(future, past));
 
   /* ---------- the bench ---------- */
 
@@ -184,6 +192,7 @@ export function createLab({ engine, rack, showKeyboard }) {
     for (const part of [sides, names, notes, places.lab?.at ?? {}]) delete part[id];
   }
   rack.onRemove = remove;
+  rack.onEmpty = () => find.select(); // a double click where nothing stands
 
   /* ---------- choosing modules ---------- */
 
@@ -192,7 +201,7 @@ export function createLab({ engine, rack, showKeyboard }) {
     const { name, inLab = name, tag, kind, tip } = MODULES[type];
     const badge = h('em');
     const el = h('button', { type: 'button', class: 'pick', 'data-type': type, style: `--c: var(--m-${kind})`, 'data-tip-title': inLab, 'data-tip': tip, onclick: () => add(type) },
-      h('i', { 'aria-hidden': 'true' }, tag), h('span', {}, h('b', {}, inLab), h('small', {}, about)), badge);
+      h('i', { 'aria-hidden': 'true', html: icon(MODULE_ICONS[type]) }), h('span', {}, h('b', {}, inLab), h('small', {}, about)), badge);
     const words = `${inLab} ${tag} ${about} ${tip}`.toLowerCase();
     items[type] = {
       el,
@@ -260,8 +269,8 @@ export function createLab({ engine, rack, showKeyboard }) {
   document.querySelector('#picker').append(
     patches.el,
     h('div', { class: 'bench-tools' }, undo, redo,
-      h('button', { type: 'button', onclick: () => engine.setPatch([]) }, 'Unplug all'),
-      h('button', { type: 'button', onclick: () => load({ modules: [], cables: [] }) }, 'Empty the bench')),
+      button('Unplug all', UNPLUG, () => engine.setPatch([])),
+      button('Empty the bench', BIN, () => load({ modules: [], cables: [] }))),
     h('section', { id: 'shelves' }, h('h3', {}, 'Add a module'), find, shelves.map((s) => s.el), none));
   const list = { group: 'Lab', repeat: true, listed: () => true };
   addShortcut({ ...list, label: 'Undo', combo: 'Mod+Z', run: () => undo.click(), when: () => past.length > 0, at: undo });

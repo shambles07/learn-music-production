@@ -1,7 +1,8 @@
 // The patches someone has saved in the Lab, each with a name and a description, and the parts of the page to
 // save, open and delete them. They are kept in this browser.
 
-import { h, toast, icon, CLOSE } from './ui.js';
+import { h, toast } from './ui.js';
+import { icon, CLOSE, COPY, DISK, PENCIL } from './icons.js';
 
 const STORE = 'first-patch-patches';
 const $ = (sel) => document.querySelector(sel);
@@ -89,10 +90,11 @@ export function createPatches({ bench, open, onSaved }) {
   const title = h('b');
   const note = h('span', { class: 'saved' });
   const text = h('p', { class: 'about' });
-  const button = (label, tip, onclick) => h('button', { type: 'button', 'data-tip-title': label, 'data-tip': tip, onclick }, label);
-  const saveButton = button('Save', 'Keeps this bench under a name, with a description.', save);
-  const details = button('Edit details', 'Change the name and the description.', editDetails);
-  const copy = button('Save a copy', 'Keeps this version next to the first one.', saveCopy);
+  const button = (label, d, tip, onclick) => h('button', { type: 'button', 'data-tip-title': label, 'data-tip': tip, html: icon(d), onclick }, label);
+  const saveButton = button('Save', DISK, 'Keeps this bench under a name, with a description.', save);
+  const details = button('Edit details', PENCIL, 'Change the name and the description. Double-clicking the name does the same.', editDetails);
+  const copy = button('Save a copy', COPY, 'Keeps this version next to the first one.', saveCopy);
+  title.addEventListener('dblclick', () => (current ? editDetails() : saveNew()));
   const rows = h('ul');
   const count = h('span', { class: 'count' });
   const library = h('details', { class: 'fold' }, h('summary', {}, 'My patches', count), rows);

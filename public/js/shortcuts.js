@@ -105,6 +105,7 @@ export function setShortcuts(on) {
 export function initShortcuts() {
   const panel = $('#shortcuts');
   const button = $('#shortcuts-button');
+  const pinButton = $('#pin');
   for (const g of GROUPS) {
     const list = (groups[g] = h('ul'));
     panel.append(h('section', {}, h('h3', {}, g), list));
@@ -121,8 +122,8 @@ export function initShortcuts() {
     const { pinned, shortcuts } = view;
     document.body.classList.toggle('pinned', pinned);
     document.body.classList.toggle('no-shortcuts', !shortcuts);
-    button.setAttribute('aria-pressed', pinned);
-    $('#shortcuts-note').textContent = `${shortcuts ? '' : 'Shortcuts are switched off in Settings. '}${pinned ? 'Pinned. Click the keyboard icon to unpin.' : 'Click the keyboard icon to keep this open.'}`;
+    for (const b of [button, pinButton]) b.setAttribute('aria-pressed', pinned);
+    $('#shortcuts-note').hidden = shortcuts;
     nameKeys();
     update();
   };
@@ -150,6 +151,11 @@ export function initShortcuts() {
     show();
   };
   button.addEventListener('click', pin);
+  // With the pin itself the list stays while the mouse is on it, so that you see the pin come out.
+  pinButton.addEventListener('click', () => {
+    pin();
+    document.body.classList.add('peeking');
+  });
   closable(panel, 'the list of shortcuts', () => { if (view.pinned) pin(); unpeek(); });
   addShortcut({ group: 'View', label: 'Pin this list', combo: ['?', 'Shift+K'], run: pin, at: button });
   addShortcut({ group: 'View', label: 'Close or cancel', keys: ['Esc'] });
@@ -157,6 +163,7 @@ export function initShortcuts() {
   focused('Press a button', ['Space'], 'button');
   focused('Turn a knob', ['↑', '↓'], '.knob');
   focused('Turn it slowly', ['Shift', '↑', '↓'], '.knob');
+  focused('Type a value', ['0', '…', '9'], '.knob');
   focused('Reset a knob', ['Delete'], '.knob');
   focused('Pick up or plug in a cable', ['Enter'], '.jack');
   focused('Unplug a cable', ['Delete'], '.jack');

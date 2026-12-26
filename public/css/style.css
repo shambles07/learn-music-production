@@ -76,6 +76,7 @@ html {
   color-scheme: dark;
   --bench: #25282d; --rail: #1d1f23; --paper: #1b1d21; --ink: #eceef0; --soft: #a2a8b1; --line: #33373e; --screen: #0b0c0f;
   --solid: #eceef0; --on-solid: #16181c; --tint: #26292f; --button: #2d3137; --button-hover: #3a3f47; --edge: #525862; --rim: #6f7783; --float: #31353c;
+  --groove: #0b0c0ed9; --shine: #ffffff12; --strip: #15171a;
   --track: #ffffff20; --right: #35936c; --wrong: #cf5442; --bar: #111316;
   --audio: #de5542; --gate: #5588ee; --cv: #35a872; --clock: #a077e6; --focus: #82a8f5;
   --sine: var(--sine-lit); --triangle: var(--triangle-lit); --sawtooth: var(--sawtooth-lit); --square: var(--square-lit);
@@ -85,7 +86,7 @@ html {
 .module {
   color-scheme: dark; color: var(--ink);
   --paper: #1d1f24; --ink: #eceef0; --soft: #a2a8b1; --line: #363a42; --screen: #0b0c0f;
-  --solid: #eceef0; --on-solid: #16181c; --button: #2b2e35; --button-hover: #3a3f47; --edge: #4a505a; --knob: #0f1114; --track: #ffffff1f;
+  --solid: #eceef0; --on-solid: #16181c; --button: #2b2e35; --button-hover: #3a3f47; --edge: #4a505a; --knob: #0f1114; --track: #ffffff1f; --groove: #08090b; --shine: #ffffff17; --strip: #131519;
   --sine: var(--sine-lit); --triangle: var(--triangle-lit); --sawtooth: var(--sawtooth-lit); --square: var(--square-lit);
   --sawup: var(--sawup-lit); --sawdown: var(--sawdown-lit); --random: var(--random-lit);
 }
@@ -202,6 +203,23 @@ body:has(#keyboard[hidden]) #piano { opacity: .45; }
 #shortcuts h3 { font-size: 13px; margin: 14px 0 3px; color: var(--soft); }
 #shortcuts section:not(:has(li:not([hidden]))) { display: none; }
 #shortcuts-note { margin: 4px 0 0; font-size: 13px; color: var(--soft); }
+/* the push-pin: grey with a line through it, or red and stuck in. The line is wiped away along its length */
+#pin { --face: var(--button); position: absolute; right: 38px; top: 13px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--edge); border-radius: 7px; background: var(--face); color: var(--soft); }
+#pin:hover { --face: var(--button-hover); }
+#pin svg { width: 19px; overflow: visible; }
+#pin path { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+#pin .pin { transform-origin: 12px 12px; transform: rotate(32deg); }
+#pin .pin path { fill: color-mix(in srgb, currentColor 30%, transparent); }
+#pin :is(.cross, .gap) { stroke-dasharray: 1 1.2; }
+#pin .gap { stroke: var(--face); stroke-width: 5; }
+#pin[aria-pressed=true] { --face: color-mix(in srgb, #e0382b 16%, var(--paper)); border-color: #e0382b; color: #e0382b; }
+#pin[aria-pressed=true] .pin { transform: none; }
+#pin[aria-pressed=true] :is(.cross, .gap) { stroke-dashoffset: -1.1; }
+@media (prefers-reduced-motion: no-preference) {
+  #pin { transition: color .3s .16s, background .3s .16s, border-color .3s .16s; }
+  #pin :is(.cross, .gap) { transition: stroke-dashoffset .3s cubic-bezier(.6, 0, .3, 1), stroke .3s .16s; }
+  #pin .pin { transition: transform .3s .16s cubic-bezier(.3, 1.9, .5, 1); }
+}
 #shortcuts ul { list-style: none; margin: 0; padding: 0; }
 #shortcuts li { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 -8px; padding: 3px 8px; border-radius: 4px; }
 .combo { display: flex; gap: 4px; }
@@ -329,6 +347,9 @@ kbd { font: 600 13px var(--body); border: 1px solid var(--edge); border-bottom-w
 .rack-bar .zoom button:first-child { border-radius: 4px 0 0 4px; }
 .rack-bar .zoom button:last-child { border-radius: 0 4px 4px 0; }
 .rack-bar .zoom button:nth-child(2) { min-width: 50px; }
+:is(.rack-bar, .row-buttons, .bench-tools) button:has(> svg) { display: inline-flex; align-items: center; gap: 6px; }
+:is(.rack-bar, .row-buttons, .bench-tools) svg { flex: none; width: 15px; }
+:is(.rack-bar, .row-buttons, .bench-tools) svg path { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .legend { display: flex; flex-wrap: wrap; gap: 3px 6px; flex: 1; margin: 0; padding: 0; list-style: none; font-size: 12.5px; font-weight: 500; }
 #rack .legend button { display: flex; align-items: center; gap: 6px; padding: 1px 6px; border: 0; background: none; font: inherit; cursor: default; }
 #rack .legend .wire-key:hover, #rack .legend .wire-key:focus-visible { background: color-mix(in srgb, var(--c) 28%, transparent); }
@@ -348,31 +369,39 @@ kbd { font: 600 13px var(--body); border: 1px solid var(--edge); border-bottom-w
 .free .module { position: absolute; }
 
 /* a panel. On the bench they are all one height, like modules in a rack, with the jacks at the bottom */
-.module { position: relative; display: flex; flex-direction: column; background: var(--paper); border-radius: 3px; box-shadow: 0 0 0 1px #0a0b0d, 0 2px 8px #0000002e; }
-.bench .module { height: 384px; }
+.module { --plate: 0 0 0 1px #0a0b0d, inset 1px 0 var(--shine), inset -1px -1px var(--shine); position: relative; display: flex; flex-direction: column; background: var(--paper); border-radius: 4px; box-shadow: var(--plate), 0 3px 9px #0000003d; }
+.bench .module { height: 400px; }
 @media (prefers-reduced-motion: no-preference) {
   .module { animation: arrive .25s; }
   @keyframes arrive { from { opacity: 0; } }
 }
-.module header { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 29px; padding: 4px 10px 2px; border-top: 3px solid var(--c); border-radius: 3px 3px 0 0; }
-.module h3 { font-size: 12.5px; white-space: nowrap; }
-.module header .tag { font-size: 10px; font-weight: 500; color: var(--soft); }
+.module header { position: relative; display: flex; align-items: center; gap: 7px; min-height: 31px; padding: 3px 9px 3px 7px; border-top: 3px solid var(--c); border-bottom: 1px solid var(--groove); border-radius: 4px 4px 0 0; background: color-mix(in srgb, var(--c) 13%, var(--paper)); box-shadow: 0 1px var(--shine); }
+.glyph { flex: none; display: grid; place-items: center; width: 19px; height: 19px; border-radius: 4px; background: var(--c); color: #16181c; }
+.glyph svg { width: 15px; }
+:is(.glyph, .pick) path { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+/* a lamp that follows what comes out */
+.led { flex: none; width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, #ff6a4d var(--lit, 0%), #4a1d17); box-shadow: 0 0 0 1px #0009, 0 0 6px color-mix(in srgb, #ff6a4d var(--lit, 0%), transparent); }
+.module h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; white-space: nowrap; }
+.module header .tag { margin-left: auto; font-size: 10px; font-weight: 500; color: var(--soft); }
+:is(.m-keys, .m-out, .m-vca, .m-vca2, .m-mult) .tag { display: none; } /* no room */
 .bench .module header { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 /* the title bar: pointing at it lights it up and brings out its buttons, one after the other */
-.module header::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 0 0 3px 3px; background: linear-gradient(color-mix(in srgb, var(--c) 34%, var(--paper)), var(--paper)); opacity: 0; }
+.module header::before { content: ""; position: absolute; inset: 0; z-index: -1; background: color-mix(in srgb, var(--c) 34%, var(--paper)); opacity: 0; }
 .module header { z-index: 0; }
+.bench .module header:is(:hover, :focus-within) { z-index: 3; }
 .bench .module header:is(:hover, :focus-within)::before { opacity: 1; }
-.module-tools { position: absolute; right: 5px; display: flex; gap: 3px; }
+.module-tools { position: absolute; right: 4px; top: -14px; display: flex; gap: 3px; } /* on the edge, so that the name stays free to read and to double-click */
 .module-tools button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: var(--button); box-shadow: 0 0 0 1px #0006; color: var(--ink); visibility: hidden; opacity: 0; transform: translateY(5px) scale(.5); }
 .module-tools svg { width: 14px; }
 .module-tools path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .module-tools button:hover { background: var(--ink); color: var(--paper); }
 .module-tools .remove:hover { background: var(--wrong); color: #fff; }
 .module header:is(:hover, :focus-within) .module-tools button { visibility: visible; opacity: 1; transform: none; }
-.module header:is(:hover, :focus-within) .tag, .naming .tag, .naming .module-tools { opacity: 0; visibility: hidden; }
+.naming .tag, .naming .module-tools { opacity: 0; visibility: hidden; }
 .bench:not(.open-bench) .remove { display: none; }
 .new-name { flex: 1; width: 0; min-width: 0; height: 21px; margin: 0 -5px; padding: 0 5px; border: 0; border-radius: 3px; outline: 2px solid var(--c); background: var(--screen); color: var(--ink); font: 600 12.5px var(--body); }
 @media (hover: none) {
+  .module-tools { top: auto; }
   .module-tools button { visibility: visible; opacity: 1; transform: none; }
   .module .tag { display: none; }
   .module header:not(:focus-within) :is(.rename, .turn, .remove) { display: none; } /* tap the title bar for these */
@@ -389,25 +418,32 @@ kbd { font: 600 13px var(--body); border: 1px solid var(--edge); border-bottom-w
   .module.new { animation: land .34s cubic-bezier(.3, 1.5, .5, 1); }
   @keyframes land { from { opacity: 0; transform: translateY(-14px) scale(.86); box-shadow: 0 0 0 3px var(--c); } }
 }
-.module.carried { box-shadow: 0 0 0 1px #0a0b0d, 0 14px 30px #0000006b; }
+.module.carried { box-shadow: var(--plate), 0 14px 30px #0000006b; }
 /* which edge the jacks are on */
 .module[data-side=top] .body, .module[data-side=left] .body { order: 2; }
 .module[data-side=left], .module[data-side=right] { display: grid; grid-template: auto 1fr / auto auto; }
 .module[data-side=right] { grid-template-columns: 1fr auto; }
 .module[data-side=left] > header, .module[data-side=right] > header { grid-column: 1 / -1; }
-.bench [data-side=left], .bench [data-side=right] { width: calc(var(--wide) + 96px); }
+.bench .module:is([data-side=left], [data-side=right]) { width: calc(var(--wide) + 74px); }
 [data-side=left] .jacks, [data-side=right] .jacks { flex-direction: column; flex-wrap: nowrap; }
 /* only the name and the jacks */
 .bench .module.mini { height: auto; width: max-content; }
 .mini .body, .mini .tag { display: none; }
 .mini .jacks { flex-wrap: nowrap; padding-top: 4px; }
-.mini header { justify-content: start; padding-right: 30px; }
-.mini .new-name { flex: none; width: 130px; margin-right: -25px; }
+.mini header { padding-right: 12px; }
+.mini .new-name { flex: none; width: 130px; margin-right: -5px; }
+@media (hover: none) { .mini header { padding-right: 30px; } }
 .mini :is(.rename, .turn) { display: none; }
+.fan svg { display: block; width: 74px; margin: auto; }
+.fan path { fill: none; stroke: var(--c); stroke-width: 1.4; stroke-linecap: round; }
 .note { margin: 0; text-align: center; font-size: 13px; color: var(--soft); }
 .body { flex: 1; min-width: 0; padding: 6px 10px; display: flex; flex-direction: column; justify-content: center; gap: 9px; }
 .bench .body { justify-content: space-evenly; gap: 6px; }
 .screen { display: block; background: var(--screen); border-radius: 3px; width: 100%; }
+.module :is(.screen, .lcd, .meters) { box-shadow: 0 0 0 1px #000, 0 0 0 2px var(--shine), 0 0 0 3px var(--groove); }
+/* the parts of a panel, with a groove between them */
+.bench .body > * + :is(.knobs, .choices, .switch) { position: relative; }
+.bench .body > * + :is(.knobs, .choices, .switch)::before { content: ""; position: absolute; left: -10px; right: -10px; top: -5px; height: 2px; background: linear-gradient(var(--groove) 50%, var(--shine) 0); }
 .body .screen { height: 52px; }
 .m-vcf .body .screen { height: 92px; }
 .m-track .body .screen, .m-atv .body .screen, .m-echo .body .screen { height: 84px; }
@@ -419,24 +455,29 @@ kbd { font: 600 13px var(--body); border: 1px solid var(--edge); border-bottom-w
 .m-clock { --wide: 132px; }
 .m-seq { --wide: 224px; }
 .m-mult { --wide: 116px; }
-.m-lfo { --wide: 178px; }
+.m-lfo { --wide: 190px; }
 .m-vco, .m-vco2 { --wide: 172px; }
 .bench .m-seq .knob { width: 50px; }
 .m-ring { --wide: 148px; }
-.m-vcf { --wide: 190px; }
+.m-vcf { --wide: 202px; }
 .with-lfo .m-vcf, .with-key .m-vcf { --wide: 246px; }
 .bench.open-bench .m-vcf { --wide: 326px; }
+.open-bench .m-lfo { --wide: 284px; }
+.open-bench .m-clock { --wide: 196px; }
+.open-bench .m-lfo .choice:first-child .options { flex-wrap: nowrap; }
+.open-bench .m-lfo .choice:first-child button { flex: 1 1 auto; }
+.open-bench :is(.m-lfo, .m-clock) .screen { height: 92px; }
 .m-track { --wide: 150px; }
 .m-atv { --wide: 176px; }
 .m-echo { --wide: 182px; }
-.m-env, .m-fenv { --wide: 206px; }
+.m-env, .m-fenv { --wide: 214px; }
 .m-vca, .m-vca2 { --wide: 122px; }
 .m-sum { --wide: 158px; }
-.m-drive { --wide: 196px; }
+.m-drive { --wide: 210px; }
 .m-crush { --wide: 150px; }
 .m-chorus, .m-flanger, .m-phaser { --wide: 188px; }
 .m-verb { --wide: 156px; }
-.m-stereo { --wide: 178px; }
+.m-stereo { --wide: 212px; }
 .bench .m-drive .options, .bench .m-stereo .options { flex-wrap: wrap; }
 .bench .m-drive .options button, .bench .m-stereo .options button { flex: 1 0 30%; }
 .bench .m-crush .knob { width: 64px; }
@@ -447,9 +488,9 @@ kbd { font: 600 13px var(--body); border: 1px solid var(--edge); border-bottom-w
 .bench .m-env .knob, .bench .m-fenv .knob { width: 46px; }
 .bench .options button { min-width: 0; padding-inline: 2px; font-size: 10.5px; }
 .bench .m-vco .options button, .bench .m-vco2 .options button, .bench .m-vcf .options button { flex: 1 1 auto; }
-.bench .m-env .options button, .bench .m-fenv .options button { flex: 1 0 28%; }
+.bench .m-env .options button, .bench .m-fenv .options button { flex: 1 1 auto; padding-inline: 1px; }
 .m-env .choice .label, .m-fenv .choice .label, .m-lfo .choice:first-child .label { display: none; }
-.m-env .options, .m-fenv .options, .m-lfo .choice:first-child .options { flex-wrap: wrap; }
+.m-lfo .choice:first-child .options { flex-wrap: wrap; }
 .m-lfo .choice:first-child button { flex: 1 0 30%; }
 .m-env .screen, .m-fenv .screen { height: 68px; }
 .m-ring .screen { height: 104px; }
@@ -493,16 +534,19 @@ kbd { font: 600 13px var(--body); border: 1px solid var(--edge); border-bottom-w
 .dial { --a: calc(var(--p) * 270deg); position: relative; width: 36px; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center;
   background: conic-gradient(from 225deg, var(--c) var(--a), var(--track) 0 270deg, transparent 0); }
 .dial::before { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--paper); }
-.dial i { position: relative; width: 28px; height: 28px; border-radius: 50%; background: linear-gradient(#2f333a, var(--knob)); box-shadow: 0 0 0 1px #000, 0 1px 3px #0008; }
+.dial i { position: relative; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(closest-side, #3b4048, #24272d 66%, transparent 68%), repeating-conic-gradient(#15171a 0 9deg, #3d424a 0 18deg); box-shadow: 0 0 0 1px #000, 0 2px 4px #0009; } /* a cap with a ribbed edge */
 .dial i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#fff, #fff) 50% 2px / 2px 9px no-repeat; transform: rotate(calc(var(--a) - 135deg)); }
 /* how far something is pushing this knob, and where it is right now */
 .reach, .at { display: none; position: absolute; border-radius: 50%; }
 .pushed .reach, .pushed .at { display: block; }
-.reach { inset: -5px; background: conic-gradient(from 225deg, transparent calc(var(--from) * 270deg), var(--m-envelope) 0 calc(var(--to) * 270deg), transparent 0);
+.reach { inset: -5px; background: conic-gradient(from 225deg, transparent calc(var(--from) * 270deg), var(--push, var(--m-envelope)) 0 calc(var(--to) * 270deg), transparent 0);
   -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); }
 .at { inset: -7px; transform: rotate(calc(var(--at) * 270deg - 135deg)); }
 .at::after { content: ""; position: absolute; left: calc(50% - 3px); top: 0; width: 6px; height: 6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px #0008; }
-.readout { font-size: 11px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.readout { font-size: 11px; font-weight: 500; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; border-radius: 3px; }
+output.readout { padding: 0 3px; margin: 0 -3px; cursor: text; }
+.knob:not(.idle):hover output.readout { background: var(--button); }
+input.readout { width: 100%; min-width: 0; height: 16px; padding: 0; border: 0; outline: 1.5px solid var(--c); background: var(--screen); color: #fff; font-family: var(--body); text-align: center; }
 .knob[data-stage] .label { color: var(--c); }
 .turning, .turning * { cursor: ns-resize !important; }
 
@@ -529,10 +573,12 @@ kbd { font: 600 13px var(--body); border: 1px solid var(--edge); border-bottom-w
 
 /* jacks: inputs are light text on the panel. Outputs are the same thing on a light plate */
 .jack { --c: #868d97; }
-.jacks { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 2px; padding: 4px 6px 9px; }
+.jacks { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 2px; padding: 5px 6px 9px; }
+.module .jacks:not(:empty) { border-top: 1px solid var(--groove); border-radius: 0 0 4px 4px; background: var(--strip); box-shadow: inset 0 1px var(--shine); }
+[data-side=top] .jacks:not(:empty) { border-radius: 0; border-bottom: 1px solid var(--groove); }
 .jack { border: 0; background: none; min-width: 34px; padding: 3px 4px 5px; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10.5px; font-weight: 500; line-height: 1.3; cursor: grab; touch-action: none; border-radius: 3px; user-select: none; -webkit-user-select: none; }
 .jack.out { background: #e4e6e9; color: #16181c; font-weight: 600; }
-.jack i { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #9aa0a9; background: radial-gradient(#000 38%, #2a2d33 42%); }
+.jack i { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #9aa0a9; background: radial-gradient(closest-side, #000 48%, #000 52%, transparent 56%), conic-gradient(#8d939c, #d5d8dc, #7a8089, #c3c7cd, #6d737c, #d5d8dc, #8d939c); }
 .jack.out i { border-color: #6b727c; }
 .jack.plugged i { border-color: var(--c); background: radial-gradient(var(--c) 52%, #101216 56%); }
 .jack span { white-space: nowrap; }
@@ -540,10 +586,17 @@ kbd { font: 600 13px var(--body); border: 1px solid var(--edge); border-bottom-w
 .jack.out:hover i { box-shadow: 0 0 0 2px #00000030; }
 .jack.fits i, .jack.armed i { box-shadow: 0 0 0 3px var(--accent); }
 .jack.dim { opacity: .35; }
+/* the small input of a knob, at the lower right of its dial */
+.slot { position: relative; }
+.slot:has(> [hidden]) { display: none; }
+.socket { position: absolute; left: calc(50% + 11px); top: 40px; min-width: 0; padding: 3px; gap: 0; border-radius: 50%; }
+.socket span { display: none; }
+.socket i { width: 13px; height: 13px; border-width: 1.5px; box-shadow: 0 0 0 1.5px var(--paper); }
+.socket:is(.fits, .armed) i { box-shadow: 0 0 0 2.5px var(--accent); }
 .patching, .patching * { cursor: grabbing !important; }
 
 /* cables. How they look is chosen in Settings, which sets --cable-width, --cable-solid and the data attributes */
-.cables { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 2; }
+.cables { --c: var(--idle); position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 2; }
 :is(.cables, .cable-sample) path { fill: none; stroke-linecap: round; }
 .shade { stroke: #000; stroke-width: calc(5px * var(--cable-width)); opacity: calc(.23 * var(--cable-solid)); transform: translate(1px, 4px); }
 .wire, .loose { stroke: var(--c); stroke-width: calc(4.5px * var(--cable-width)); }
@@ -785,7 +838,8 @@ html:has(#welcome[open]) { overflow: hidden; }
 #shelves input { margin-bottom: 8px; }
 .shelf { display: grid; gap: 2px; padding-bottom: 10px; }
 .pick { display: flex; align-items: center; gap: 11px; padding: 5px 8px 5px 6px; border: 0; border-radius: 7px; background: none; text-align: left; line-height: 1.35; }
-.pick > i { flex: none; display: grid; place-items: center; width: 34px; height: 38px; border-top: 4px solid var(--c); border-radius: 3px; background: radial-gradient(circle at 27% 82%, #868d97 2.2px, transparent 2.8px), radial-gradient(circle at 73% 82%, #868d97 2.2px, transparent 2.8px), #1d1f24; color: #eceef0; padding-bottom: 9px; font: 700 9.5px var(--body); }
+.pick > i { flex: none; display: grid; place-items: center; width: 34px; height: 38px; border-top: 4px solid var(--c); border-radius: 3px; background: radial-gradient(circle at 27% 82%, #868d97 2.2px, transparent 2.8px), radial-gradient(circle at 73% 82%, #868d97 2.2px, transparent 2.8px), #1d1f24; color: var(--c); padding-bottom: 9px; }
+.pick > i svg { width: 19px; }
 .pick span { flex: 1; min-width: 0; }
 .pick b { display: block; font-size: 14px; }
 .pick small { display: block; font-size: 12.5px; color: var(--soft); }

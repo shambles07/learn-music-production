@@ -1,7 +1,8 @@
 // The harmonics lab: build waves out of sine waves before touching a synthesizer.
 
 import { harmonicAmp, sumHarmonics, hzToNoteName } from './dsp.js';
-import { h, fitCanvas, css, waveIcon, waveColour, onWheel, rectOf } from './ui.js';
+import { h, fitCanvas, css, waveColour, onWheel, rectOf } from './ui.js';
+import { waveIcon } from './icons.js';
 import { EarTest } from './ear-test.js';
 
 const MIN_HZ = 55;

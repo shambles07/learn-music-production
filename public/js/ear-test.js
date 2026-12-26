@@ -4,7 +4,8 @@
 // After each answer the wave is uncovered and can be compared with the one that was picked.
 
 import { waveRms } from './dsp.js';
-import { h, waveIcon } from './ui.js';
+import { h } from './ui.js';
+import { waveIcon } from './icons.js';
 import { addShortcut } from './shortcuts.js';
 
 const WAVES = {

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as dsp from '../public/js/dsp.js';
 
+const { clockRatio, createRun, lfoTable, noteName, pushed, readValue } = dsp;
+
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b} ± ${tol}, got ${a}`);
 const db = (x) => 20 * Math.log10(x);
 
@@ -92,4 +94,71 @@ test('an attenuverter knob is zero in the middle, full at both ends, and finest 
   assert.deepEqual([0, 0.5, 1].map((n) => dsp.fromNorm(spec, n) + 0), [-1, 0, 1]);
   for (const v of [-1, -0.38, -0.02, 0, 0.02, 0.58, 1]) near(dsp.fromNorm(spec, dsp.toNorm(spec, v)), v, 1e-9);
   assert.ok(dsp.fromNorm(spec, 0.52) < 0.002);
+});
+
+test('something that goes round keeps its place while its speed changes', () => {
+  const run = createRun(2);
+  run.turn(1, 4); // 2 cycles so far
+  assert.equal(run.phase(1.5), 4);
+  run.jump(1.5, 0);
+  assert.equal(run.phase(1.75), 1);
+  assert.equal(run.phase(0.5), 1); // the past stays as it was
+  assert.equal(run.turn(1.2, 1), 1.5); // not before the last change
+  assert.equal(run.phase(2.5), 1);
+});
+
+test('a jump also counts for the changes of speed planned after it, up to the next jump', () => {
+  const run = createRun(1);
+  run.turn(2, 2);
+  run.jump(3, 0);
+  run.jump(1, 0);
+  assert.equal(run.phase(2), 1);
+  assert.equal(run.phase(2.5), 2);
+  assert.equal(run.phase(3.5), 1);
+});
+
+test('clock ratios: multiples to the right, divisions to the left', () => {
+  assert.deepEqual([-3, -1, 0, 1, 3].map(clockRatio), [1 / 4, 1 / 2, 1, 2, 4]);
+});
+
+test('a slewed LFO is slower, and a very slow one stands still in the middle', () => {
+  const at = (slew) => lfoTable('square', { slew }).data;
+  assert.equal(Math.max(...at(0)), 1);
+  assert.ok(Math.max(...at(0.1)) > 0.98 && at(0.1)[20] < 0);
+  assert.ok(Math.max(...at(5)) < 0.1);
+});
+
+test('a volt doubles a frequency, and moves other knobs by a fixed amount', () => {
+  assert.equal(pushed({ min: 1, max: 100, log: true }, 10, 1), 20);
+  assert.equal(pushed({ min: 1, max: 100, log: true }, 10, 9), 100); // stops at the end
+  assert.equal(pushed({ min: 0, max: 24, volt: 12 }, 3, 0.5), 9);
+  assert.equal(pushed({ min: 48, max: 1, log: true }, 8, 1), 4); // a knob that runs backwards
+  assert.equal(pushed({ min: 0, max: 360, volt: 360, wraps: true }, 90, -0.5), 270);
+});
+
+test('typed values', () => {
+  const hz = (v) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 1 : 2)} kHz` : `${Math.round(v)} Hz`);
+  const cutoff = { min: 30, max: 18000, log: true, fmt: hz };
+  const read = (text, spec, now) => { const v = readValue(text, spec, now); return v === null ? v : +v.toPrecision(6); };
+  assert.equal(read('440', cutoff, 200), 440);
+  assert.equal(read('1.5', cutoff, 2000), 1500); // it reads kHz now
+  assert.equal(read('900', cutoff, 2000), 900); // too much for kHz
+  assert.equal(read('1.2k', cutoff, 200), 1200);
+  assert.equal(read('99 kHz', cutoff, 200), 18000);
+  assert.equal(read('loud', cutoff, 200), null);
+  const secs = { min: 0.001, max: 4, log: true, fmt: (v) => (v < 1 ? `${v < 0.01 ? (v * 1000).toFixed(1) : Math.round(v * 1000)} ms` : `${v.toFixed(2)} s`) };
+  assert.equal(read('300', secs, 0.25), 0.3);
+  assert.equal(read('1.5s', secs, 0.25), 1.5);
+  assert.equal(read('250', secs, 2), 0.25);
+  const amount = { min: -2, max: 2, fine: true, fmt: (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.round(Math.abs(v) * 100)}%` };
+  assert.equal(read('-150', amount, 0), -1.5);
+  assert.equal(read('+12.5%', amount, 0), 0.125);
+  const ratio = { min: -15, max: 15, fmt: (v) => (Math.round(v) >= 0 ? `×${Math.round(v) + 1}` : `÷${1 - Math.round(v)}`) };
+  assert.equal(clockRatio(read('/3', ratio, 0)), 1 / 3);
+  assert.equal(clockRatio(read('x6', ratio, -3)), 6);
+  assert.equal(clockRatio(read('5', ratio, -3)), 1 / 5);
+  const drive = { min: 1, max: 40, log: true, fmt: (v) => `+${Math.round(20 * Math.log10(v))} dB` };
+  assert.equal(Math.round(20 * Math.log10(read('20', drive, 1))), 20);
+  const pivot = { min: 36, max: 72, fmt: (v) => noteName(Math.round(v)) };
+  assert.equal(Math.round(read('c#3', pivot, 48)), 49);
 });

@@ -1,7 +1,8 @@
 // How the page is arranged: theme, panel sizes, and which screens are shown, where and how big.
 // The learner's choices are remembered and shared by all three courses.
 
-import { h, icon, toast, rectOf, narrow, pageWidth, setSize, ui, CLOSE } from './ui.js';
+import { h, toast, rectOf, narrow, pageWidth, setSize, ui } from './ui.js';
+import { icon, CLOSE } from './icons.js';
 
 const $ = (sel) => document.querySelector(sel);
 const STORE = 'first-patch-view';

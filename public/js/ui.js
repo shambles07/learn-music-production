@@ -1,6 +1,7 @@
 // Small shared interface pieces: element builder, knobs, button groups, tooltips, toasts.
 
-import { toNorm, fromNorm } from './dsp.js';
+import { toNorm, fromNorm, readValue } from './dsp.js';
+import { waveIcon } from './icons.js';
 
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -16,10 +17,6 @@ export function h(tag, props = {}, ...children) {
 
 export const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 export const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-
-// The drawing inside a button. d: a path in a 20 by 20 square.
-export const icon = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`;
-export const CLOSE = 'M5.5 5.5L14.5 14.5M14.5 5.5L5.5 14.5';
 
 // Is someone writing here? Then keys are letters, not shortcuts or notes.
 export const typing = (el = document.activeElement) => !!el?.matches?.('textarea, input:not([type=range])');
@@ -137,12 +134,20 @@ const wheelRange = (el) => gather(
 // Every knob on the page: key -> { label, turn(0..1) }. A MIDI controller turns them through this.
 export const knobs = new Map();
 
+// Show that something else is turning a knob: a ring over the part of its range it covers, and a dot where it is
+// now. All three are 0..1. Without them the ring goes away.
+export function showPush(dial, from, to, at) {
+  dial.classList.toggle('pushed', at !== undefined);
+  if (at === undefined) return;
+  for (const [name, v] of [['--from', Math.min(from, to)], ['--to', Math.max(from, to)], ['--at', at]]) dial.style.setProperty(name, v.toFixed(4));
+}
+
 export function knob(key, spec, engine) {
-  const dial = h('div', { class: 'dial' }, h('i'));
+  const dial = h('div', { class: 'dial' }, h('i'), h('b', { class: 'reach' }), h('b', { class: 'at' }));
   const readout = h('output', { class: 'readout' });
   const el = h('div', {
     class: 'knob', role: 'slider', tabindex: 0, 'data-key': key, 'data-stage': spec.stage,
-    'data-tip-title': spec.label, 'data-tip': `${spec.tip} Drag or scroll. Double-click to reset.`,
+    'data-tip-title': spec.label, 'data-tip': `${spec.tip} Drag or scroll, or click the number to type one. Double-click to reset.`,
     'aria-label': spec.label, 'aria-valuemin': Math.min(spec.min, spec.max), 'aria-valuemax': Math.max(spec.min, spec.max),
   }, h('span', { class: 'label' }, spec.label), dial, readout);
 
@@ -165,8 +170,11 @@ export function knob(key, spec, engine) {
     el.setPointerCapture(e.pointerId);
     let y = e.clientY;
     let n = toNorm(spec, engine.params[key]);
+    let still = e.target === readout; // a click on the number, until it turns out to be a drag
     document.body.classList.add('turning');
     const move = (m) => {
+      if (still && Math.abs(y - m.clientY) < 4) return;
+      still = false;
       n = Math.min(1, Math.max(0, n + (y - m.clientY) / (m.shiftKey ? 900 : 180)));
       y = m.clientY;
       nudge(n);
@@ -174,12 +182,43 @@ export function knob(key, spec, engine) {
     const end = () => {
       el.removeEventListener('pointermove', move);
       document.body.classList.remove('turning');
+      if (still) type();
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('lostpointercapture', end, { once: true });
   });
+  // Type a value where the number is. first: the key that began it, which then replaces what was there.
+  function type(first) {
+    const input = h('input', { class: 'readout', type: 'text', inputmode: 'decimal', maxlength: 12, 'aria-label': `${spec.label}, type a value`, autocomplete: 'off', spellcheck: 'false' });
+    input.value = first ?? readout.textContent;
+    let done = false;
+    const finish = (keep) => {
+      if (done) return;
+      done = true;
+      const v = keep && input.value !== readout.textContent ? readValue(input.value, spec, engine.params[key], (n) => spec.fmt(n, engine.params)) : undefined;
+      const focused = document.activeElement === input;
+      input.replaceWith(readout);
+      if (focused) el.focus({ preventScroll: true });
+      if (v === null) toast(`${spec.label} did not understand “${input.value}”. Type something like ${spec.fmt(spec.value, engine.params)}.`, 'warn');
+      else if (v !== undefined) engine.set(key, v);
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation(); // these keys are for the text, not for the knob
+      if (e.key === 'Enter' || e.key === 'Escape') finish(e.key === 'Enter');
+    });
+    for (const kind of ['pointerdown', 'dblclick']) input.addEventListener(kind, (e) => e.stopPropagation());
+    input.addEventListener('blur', () => finish(true));
+    readout.replaceWith(input);
+    input.focus({ preventScroll: true });
+    if (!first) input.select();
+  }
   el.addEventListener('dblclick', () => engine.set(key, spec.value));
   el.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/^[\d.,]$/.test(e.key) || e.key === 'Enter') {
+      e.preventDefault();
+      return type(e.key === 'Enter' ? undefined : e.key);
+    }
     const n = toNorm(spec, engine.params[key]);
     const step = e.shiftKey ? 0.004 : 0.02;
     if (e.key === 'Delete' || e.key === 'Backspace') return engine.set(key, spec.value);
@@ -193,18 +232,6 @@ export function knob(key, spec, engine) {
   });
   return { el, show };
 }
-
-const wavePath = {
-  sine: 'M2 9C6 -1 10 -1 14 9S22 19 26 9',
-  triangle: 'M2 9L8 2L20 16L26 9',
-  sawtooth: 'M2 16L14 2V16L26 2V16',
-  square: 'M2 16V2H14V16H26V2',
-  sawup: 'M2 16L14 2V16L26 2V16',
-  sawdown: 'M2 16V2L14 16V2L26 16',
-  random: 'M2 11H7V4H12V14H17V7H22V2H26',
-};
-export const waveIcon = (wave) =>
-  `<svg viewBox="0 0 28 18" aria-hidden="true"><path d="${wavePath[wave]}"/></svg>`;
 
 export function choice(key, spec, engine) {
   const buttons = spec.options.map(([value, label, tip]) => {

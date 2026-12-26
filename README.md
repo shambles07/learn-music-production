@@ -61,6 +61,7 @@ This covers the maths: tuning, wave harmonics, filter slopes, envelopes, LFO sha
 | `public/js/engine.js` | The sound: the modules in use, the cables between them, and everything that waits for a key or a clock |
 | `public/js/module-sounds.js` | What is inside each module: its Web Audio nodes |
 | `public/js/module-faces.js` | The small screens, readouts and lamps on the modules |
+| `public/js/icons.js` | Every small drawing: on buttons, on modules, and on the choices of a module |
 | `public/js/rack.js` | The patch bay: drawing, naming, moving, turning, minimizing and zooming modules, and dragging cables |
 | `public/js/lab-mode.js` | The Lab page: choosing modules, starting points, undo and redo |
 | `public/js/patches.js` | Saved patches, with their names and descriptions |
@@ -79,7 +80,9 @@ This covers the maths: tuning, wave harmonics, filter slopes, envelopes, LFO sha
 ## Worth knowing before extending it
 
 - **Do not use `AudioWorklet`** unless you also set up HTTPS. Browsers disable it on plain `http://` network addresses. It would work on `localhost` and then fail on every other device.
-- To add a module, describe it in `modules.js`, build its audio nodes in `module-sounds.js`, add it to `ORDER` in `rack.js`, and list it in a lesson's `modules`. Add it to `SHELVES` in `lab-mode.js` to offer it in the Lab. The rack draws it for you; give it a screen in `module-faces.js` if it needs one. A knob or jack marked `needs: ['lfo']` only appears when one of those modules is on the bench. List `'wheels'` to show the pitch and modulation wheels, and use `hide` to leave out a control the lesson has not taught yet.
+- To add a module, describe it in `modules.js`, build its audio nodes in `module-sounds.js`, add it to `ORDER` in `rack.js`, give it a drawing in `MODULE_ICONS` in `icons.js`, and list it in a lesson's `modules`. Add it to `SHELVES` in `lab-mode.js` to offer it in the Lab. The rack draws it for you; give it a screen in `module-faces.js` if it needs one. A knob or jack marked `needs: ['lfo']` only appears when one of those modules is on the bench. List `'wheels'` to show the pitch and modulation wheels, and use `hide` to leave out a control the lesson has not taught yet.
+- In the Lab every number on a module can be moved by a cable. Each knob gets a small input named after it (`lfo.rate` is both the knob and its input), made at the end of `modules.js`. Mark a knob `still: true` to leave that out, or give an existing jack `moves: 'tune'` if it already does the job. A sound reads a knob with `m.p('rate', t)`, which includes the voltage at its input. Put `lab: { max: 1100 }` in a knob or jack to change it on the Lab page only.
+- LFOs and clocks must land exactly on time while their speed changes. `module-sounds.js` builds them on a "wheel" that is planned a moment ahead, and `level(name, t)` works out the same signal in numbers for the screens and the lamps. Change both together.
 - To add an effect, describe it in `fx-units.js` and give it a lesson in `lessons-fx.js`. Add its id to `BOARD` to put it on the pedalboard, and to `EFFECTS` in `modules.js` to make it a module for the Lab.
 - There can be several of a module. The first is `vco`, the next `vco:2`, and their knobs are `vco.tune` and `vco:2.tune`. `typeOf` in `modules.js` gives the kind.
 - The interface size is CSS zoom on the whole page. Pointer positions and `rectOf` are in screen pixels, but lengths in a style are not: divide by `ui.size`.

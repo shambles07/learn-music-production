@@ -1,11 +1,13 @@
 // What a module shows besides its knobs and jacks: small screens, readouts and lamps.
 //
-// FACES[type]({ id, body, engine, unit, p, controls }) puts them in the module's body once, and returns a function
-// that brings them up to date every frame. unit: the module's sound (module-sounds.js). p(name): one of its settings.
+// FACES[type]({ id, body, engine, unit, p, controls, roomy }) puts them in the module's body once, and returns a function
+// that brings them up to date every frame. unit: the module's sound (module-sounds.js). p(name): where one of its
+// knobs stands. roomy: this is the Lab, where a module has all its parts.
 
 import { MODULES, idOf, typeOf } from './modules.js';
-import { hzToNoteName, filterMagnitude, harmonicAmp, lfoAt, noteToVolts, toNorm } from './dsp.js';
-import { h, fitCanvas, css, reducedMotion, waveColour } from './ui.js';
+import { clockHigh, hzToNoteName, filterMagnitude, harmonicAmp, lfoAt, noteToVolts, toNorm } from './dsp.js';
+import { h, fitCanvas, css, reducedMotion, showPush, waveColour } from './ui.js';
+import { waveIcon } from './icons.js';
 import { view } from './view.js';
 
 // A canvas between the buttons and the knobs. draw(g, w, ht) gets a context in CSS pixels.
@@ -117,7 +119,7 @@ export const FACES = {
     return (level) => cone.style.setProperty('--push', reducedMotion.matches ? 0 : Math.min(1, level * 1.6));
   },
 
-  mult({ body }) { body.append(h('p', { class: 'note' }, 'In → A, B, C')); },
+  mult({ body }) { body.append(h('div', { class: 'fan', role: 'img', 'aria-label': 'In goes to A, B and C', html: waveIcon('threefold') })); },
 
   seq({ unit, controls }) {
     let shown;
@@ -133,7 +135,6 @@ export const FACES = {
   // The arrow and dashed line show how far a full envelope pushes the cutoff, and which way.
   vcf({ id, body, engine, unit, p, controls }) {
     const dial = controls.cutoff.el.querySelector('.dial');
-    dial.append(h('b', { class: 'reach' }), h('b', { class: 'at' }));
     return screen(body, (g, w, ht) => {
       const plan = unit.plan();
       const [fc, rest, peak] = [unit.hz(), unit.rest(), unit.peak()];
@@ -195,10 +196,8 @@ export const FACES = {
       // The same push, as a ring around the Cutoff knob.
       const spec = MODULES.vcf.controls.cutoff;
       const turn = (f) => Math.max(0, Math.min(1, toNorm(spec, f)));
-      const ends = [turn(rest), turn(peak ?? rest)].sort((x, y) => x - y);
       const moved = !!peak || Math.abs(Math.log2(fc / p('cutoff'))) > 0.01;
-      dial.classList.toggle('pushed', moved);
-      for (const [name, v] of [['--from', ends[0]], ['--to', ends[1]], ['--at', turn(fc)]]) dial.style.setProperty(name, v.toFixed(4));
+      showPush(dial, turn(rest), turn(peak ?? rest), moved ? turn(fc) : undefined);
     });
   },
 
@@ -241,29 +240,24 @@ export const FACES = {
     g.fillText(`${Math.round(gap * 1000)} ms apart`, w - 5, 12);
   }),
 
-  // One beat of each output, one above the other, and where we are in it.
-  clock: ({ body, engine, unit }) => screen(body, (g, w, ht) => {
-    const beat = ((unit.phase() % 1) + 1) % 1;
-    g.strokeStyle = css('--clock-lit');
-    g.lineWidth = 1.75;
-    [1, 2, 4].forEach((n, i) => {
-      const base = (ht / 3) * (i + 1) - 4;
-      const top = base - ht / 3 + 8;
+  // Each output, one above the other, and where we are. In the Lab four beats, so that slow ones show too.
+  clock: ({ body, engine, unit, roomy }) => screen(body, (g, w, ht) => {
+    const lanes = Object.entries(unit.ratios).slice(0, roomy ? 5 : 3);
+    const beats = roomy ? 4 : 1;
+    const now = unit.phase();
+    const begin = Math.floor(now / beats) * beats;
+    const tall = ht / lanes.length;
+    g.lineWidth = roomy ? 1.4 : 1.75;
+    lanes.forEach(([, ratio], i) => {
+      g.strokeStyle = css(i < 3 ? '--clock-lit' : '--odd');
+      const speed = ratio();
       g.beginPath();
-      g.moveTo(0, base);
-      for (let k = 0; k < n; k++) {
-        const [x, half] = [(k / n) * w, w / n / 2];
-        g.lineTo(x, base);
-        g.lineTo(x, top);
-        g.lineTo(x + half, top);
-        g.lineTo(x + half, base);
-      }
-      g.lineTo(w, base);
+      for (let x = 0; x <= w; x += 0.5) g.lineTo(x, tall * i + (clockHigh((begin + (x / w) * beats) * speed) ? tall * 0.22 : tall * 0.84));
       g.stroke();
     });
     if (!engine.running) return;
     g.fillStyle = '#fff';
-    g.fillRect(beat * w - 1, 0, 2, ht);
+    g.fillRect(((now - begin) / beats) * w - 1, 0, 2, ht);
   }),
 
   // The real signals at A, B and the output.
@@ -296,7 +290,7 @@ export const FACES = {
   },
 
   // The last few seconds of both halves. Dim: what goes in. Bright: what comes out.
-  atv({ id, body, engine, p }) {
+  atv({ id, body, engine, p, roomy }) {
     const passing = [1, 2].map((n) => ({ n, past: [], ...tapOf(engine, `${id}.in${n}`, 1024) }));
     let drawn = 0;
     return screen(body, (g, w, ht) => {
@@ -313,7 +307,10 @@ export const FACES = {
         }
         past.splice(0, Math.max(0, past.length - Math.floor(w - 14)));
         const mid = lane * (i + 0.5);
-        const yOf = (v) => mid - Math.max(-1, Math.min(1, v)) * lane * 0.42;
+        // In the Lab it can get larger than 1 volt. Then the picture shows more.
+        const most = roomy ? Math.max(1, ...past.map(([low, high, amt, , offset]) => Math.max(-low, high, Math.abs(low * amt + offset), Math.abs(high * amt + offset)))) : 1;
+        const range = [1, 2, 5, 10].find((v) => most <= v * 1.02) ?? 20;
+        const yOf = (v) => mid - Math.max(-1, Math.min(1, v / range)) * lane * 0.42;
         g.fillStyle = 'rgba(255,255,255,.14)';
         g.fillRect(14, mid, w, 1);
         for (const [colour, scaled] of [['rgba(255,255,255,.3)', false], [css('--cv'), true]]) {
@@ -327,19 +324,18 @@ export const FACES = {
         g.textAlign = 'left';
         g.fillStyle = 'rgba(255,255,255,.75)';
         g.fillText(n, 3, mid + 4);
+        if (range > 1) g.fillText(`±${range} V`, 14, lane * i + 11);
       });
     });
   },
 
-  lfo: ({ body, unit, p }) => screen(body, (g, w, ht) => {
+  lfo: ({ id, body, engine, unit, p }) => screen(body, (g, w, ht) => {
     const { table } = unit;
-    const random = p('shape') === 'random';
-    // With Retrigger on, the picture begins where each note will begin.
-    const begin = random || p('retrig') === 'off' ? 0 : p('phase') / 360;
-    const shown = random ? 10 : 2; // cycles across the screen
-    const at = unit.phase() - begin;
-    const lap = Math.floor(at / shown) * shown + begin;
+    const shown = p('shape') === 'random' ? 10 : 2; // cycles across the screen
+    const at = unit.phase();
+    const lap = Math.floor(at / shown) * shown + unit.turned(); // with Phase up, the picture begins further along the wave
     const y = (v) => ht / 2 - v * (ht / 2 - 7);
+    const hz = unit.hz();
     g.fillStyle = 'rgba(255,255,255,.14)';
     g.fillRect(0, ht / 2, w, 1);
     g.beginPath();
@@ -349,9 +345,18 @@ export const FACES = {
     g.lineJoin = 'round';
     g.stroke();
     g.fillStyle = '#fff';
-    g.beginPath();
-    g.arc(((((at % shown) + shown) % shown) / shown) * w, y(unit.level()), 4.5, 0, 7);
-    g.fill();
+    if (hz < 25) { // faster than that, a dot only flickers
+      g.beginPath();
+      g.arc(((at / shown) % 1) * w, y(unit.level()), 4.5, 0, 7);
+      g.fill();
+    }
+    // The knob does not tell the speed while a clock or a voltage sets it.
+    if (!unit.synced() && !engine.cables.has(`${id}.rate`)) return;
+    g.font = '600 10px system-ui, sans-serif';
+    g.textAlign = 'right';
+    const text = `${hz.toFixed(hz < 10 ? 2 : 0)} Hz`;
+    g.clearRect(w - g.measureText(text).width - 9, 0, w, 14);
+    g.fillText(text, w - 4, 10);
   }),
 
   env: envelope,

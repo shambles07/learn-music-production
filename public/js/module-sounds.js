@@ -2,30 +2,46 @@
 // every module on the bench, so there can be several of the same kind.
 //
 // Each entry is a function (k, m). k: shared tools, see createTools. m: the module itself, with
-//   m.p(name)        what one of its knobs is set to
-//   m.level(name)    the present value at one of its inputs
-//   m.control(name)  the same, but only for slow signals. A sound averages out to zero
+//   m.p(name, t)        what one of its knobs stands at, with any voltage at its own input added
+//   m.level(name, t)    the value at one of its inputs
+//   m.control(name, t)  the same, but only for slow signals. A sound averages out to zero
+//   m.plugged(name)     is there a cable in that input?
+// t: a moment that may lie just ahead. Without one it is now.
 // It returns the parts it has:
 //   io               a node for each jack. Inputs are nodes too, so every cable is node -> node
 //   set(name, value, immediate)   a knob was turned
-//   level(name)      the present value of an output, 0..1 (or volts for pitch). A sound reports its loudness
+//   level(name, t)   the value of an output, 0..1 (or volts for pitch). A sound reports its loudness
 //   pulses           the outputs that go up and down by themselves, and high(name, t): is it up at that time?
+//   follow(t)        plan what its knobs ask for at time t. For parts whose timing must be exact. It is asked for every
+//                    block of 128 samples in turn, a little ahead, so what it knows and what is heard stay together
+//   clocked(high, t, name)   one of its pulse inputs goes up or down at time t
 //   rewind()         the sound is started again. retrigger(): a key was pressed
 
-import { envStages, envOn, envOff, timeConstant, clockHigh, filterPlan, noteToVolts, trackShape, lfoTable, lfoAt } from './dsp.js';
+import { envStages, envOn, envOff, timeConstant, clockHigh, clockRatio, createRun, filterPlan, noteToVolts, trackShape, lfoShape, lfoTable, lfoAt, slewHz } from './dsp.js';
 import { EFFECTS } from './modules.js';
 import { createKit, UNITS } from './fx-units.js';
 
 const linToDb = (q) => 20 * Math.log10(q);
 // Saw and square carry far more energy than sine and triangle at the same height.
 const WAVE_LEVEL = { sine: 0.8, triangle: 0.8, sawtooth: 0.5, square: 0.4 };
-const BEAT = 2048; // samples in the recording of one beat
+const LAP = 1024; // samples in the recordings that go round
+const [FINE, REACH] = [2048, 2]; // the drawing of an LFO shape: points in each cycle, and how many laps it covers either side
 const TRACK_VOLTS = 8; // the key tracker's curve covers this many volts either side of its pivot
 const ECHO_MAX = 4; // seconds
 const HANDOVER = 0.002; // seconds for a restarted oscillator to take over from the old one, so that it does not click
 
 export function createTools(ctx, bus) {
+  const recording = (...channels) => {
+    const buffer = ctx.createBuffer(channels.length, LAP, ctx.sampleRate);
+    channels.forEach((value, c) => buffer.copyToChannel(new Float32Array(LAP).map((_, i) => value(i / LAP)), c));
+    return buffer;
+  };
+  const between = (lo, hi, v) => Math.max(lo, Math.min(hi, v));
   const k = {
+    PULSE: recording((p) => +clockHigh(p)),
+    // Where it is in its lap, twice. A recording smears the jump from the end back to the start, so the second
+    // jumps halfway round instead, and the last two say how much of each to use.
+    PLACE: recording((p) => p, (p) => (p < 0.5 ? p : p - 1), (p) => between(0, 1, 5 * Math.min(p, 1 - p) - 0.5), (p) => 1 - between(0, 1, 5 * Math.min(p, 1 - p) - 0.5)),
     ctx,
     bus, // where a speaker sends its sound
     effects: createKit(ctx),
@@ -56,6 +72,58 @@ export function createTools(ctx, bus) {
       const limit = ctx.createWaveShaper();
       limit.curve = new Float32Array([0, 0, 1]); // -1..1 in, and flat beyond
       return limit;
+    },
+    // Moves a setting in exact steps: at time t it becomes v.
+    stepper(param) {
+      let last = param.value;
+      return (v, t) => {
+        if (v === last) return;
+        param.setValueAtTime((last = v), Math.max(0, t - 0.5 / ctx.sampleRate)); // half a sample early, so rounding cannot make it late
+      };
+    },
+    // A recording that goes round and round, and always knows where it is. phase(t) and rate(t) count its cycles.
+    // laps: how many cycles the recording lasts. A source that plays cannot be moved, so for a jump another takes over.
+    wheel(buffer) {
+      const run = createRun();
+      const speed = k.constant(0); // cycles per second, for every source
+      const scale = k.gain(LAP / ctx.sampleRate);
+      const out = k.gain();
+      const setSpeed = k.stepper(speed.offset);
+      speed.connect(scale);
+      out.connect(k.effects.silent); // a browser stops whatever is not plugged in anywhere, and this has to keep turning
+      let laps = 1;
+      let playing = []; // the one that plays now, then those that will take over from it
+      function play(t, phase) {
+        const source = new AudioBufferSourceNode(ctx, { buffer, loop: true, playbackRate: 0 });
+        scale.connect(source.playbackRate);
+        source.connect(out);
+        source.onended = () => { source.disconnect(); scale.disconnect(source.playbackRate); };
+        source.start(t, ((((phase / laps) % 1) + 1) % 1) * buffer.duration);
+        // Browsers listen to stop() only once. One that was already told to stop later has to be unplugged instead.
+        const later = playing.filter((p) => p.t > t);
+        for (const p of playing) if (p.t <= t) p === playing.at(-1) ? p.source.stop(t) : p.source.disconnect();
+        if (later.length) source.stop(later[0].t);
+        playing = [{ t, phase, source }, ...later];
+      }
+      play(ctx.currentTime, 0);
+      return {
+        out, phase: run.phase, rate: run.rate,
+        get laps() { return laps; },
+        turn(t, rate) { if (rate !== run.rate(Infinity)) setSpeed(rate, run.turn(t, rate)); },
+        jump(t, phase) {
+          run.jump(t, phase);
+          play(t, phase);
+        },
+        setLaps(n) {
+          if (n === laps) return;
+          const { currentTime: t } = ctx;
+          const later = playing.filter((p) => p.t > t);
+          laps = n;
+          scale.gain.value = LAP / n / ctx.sampleRate;
+          play(t, run.phase(t));
+          for (const p of later) play(p.t, p.phase);
+        },
+      };
     },
     // A gain that halves for every 1200 cents that arrive, and doubles for every -1200.
     halving(cents) {
@@ -128,22 +196,22 @@ const amplifier = (k, m) => {
   return {
     io,
     set: (_, v, immediate) => k.glide(io.out.gain, v, immediate),
-    level: () => Math.max(0, Math.min(1, m.level('cv'))) * m.level('in'),
+    level: (_, t) => Math.max(0, Math.min(1, m.level('cv', t))) * m.level('in', t),
   };
 };
 
 const envelope = (k, m) => {
   const out = k.constant(0);
   const { offset } = out;
-  const stages = () => envStages(Object.fromEntries(['shape', 'delay', 'a', 'h', 'd', 's', 'r'].map((n) => [n, m.p(n)])));
+  const stages = (t) => envStages(Object.fromEntries(['shape', 'delay', 'a', 'h', 'd', 's', 'r'].map((n) => [n, m.p(n, t)])));
   // The same description drives both the audio schedule and the moving dot on screen.
   // open: not releasing. gate: is its key still down? A one-shot shape stays open without one.
   const e = { open: false, gate: false, t0: -Infinity, from: 0, stages: stages() };
   const now = () => k.ctx.currentTime;
-  const level = (t = now()) => (e.open ? envOn : envOff)(stages(), e.from, Math.max(0, t - e.t0));
+  const level = (t = now()) => (e.open ? envOn : envOff)(e.stages, e.from, Math.max(0, t - e.t0));
 
   function gate(open, t = now(), from = level(t)) {
-    const st = stages();
+    const st = stages(t);
     e.gate = open;
     if (!open && (!e.open || st.oneShot)) return;
     offset.cancelScheduledValues(t);
@@ -161,16 +229,15 @@ const envelope = (k, m) => {
   }
   return {
     io: { gate: k.gain(), out }, // the gate is a socket only: see Engine.#pulse
-    state: e, stages, gate, level: () => level(),
-    // Let knob moves be heard on a note that is already sounding.
-    set(_, v, immediate) {
-      if (immediate) return;
+    state: e, stages, gate, level: (_, t) => level(t),
+    // A new sustain level or shape is heard on a note that is already sounding. The times count from the next one.
+    set(name, v, immediate) {
+      if (immediate || (name !== 's' && name !== 'shape')) return;
       const st = stages();
       const t = now();
-      const was = e.stages;
-      e.stages = st;
       // It was a one-shot, and its key is long gone. The new shape would hold its sustain level for ever.
-      if (e.open && !e.gate && !st.oneShot) return void gate(false, t, envOn(was, e.from, Math.max(0, t - e.t0)));
+      if (e.open && !e.gate && !st.oneShot) return void gate(false, t);
+      e.stages = st;
       if (!e.open || t - e.t0 < st.delay + st.attack + st.hold) return;
       offset.cancelScheduledValues(t);
       offset.setTargetAtTime(st.sustain, t, 0.03);
@@ -221,13 +288,13 @@ export const SOUNDS = {
     const io = { a: k.gain(0), b: k.gain(), out: k.gain() };
     io.b.connect(io.a.gain);
     io.a.connect(io.out);
-    return { io, level: () => m.level('a') * m.level('b') };
+    return { io, level: (_, t) => m.level('a', t) * m.level('b', t) };
   },
 
   mult(k, m) {
     const io = { in: k.gain(), a: k.gain(), b: k.gain(), c: k.gain() };
     for (const n of ['a', 'b', 'c']) io.in.connect(io[n]);
-    return { io, level: () => m.level('in') };
+    return { io, level: (_, t) => m.level('in', t) };
   },
 
   vcf(k, m) {
@@ -314,7 +381,7 @@ export const SOUNDS = {
     return {
       io,
       set: (name, v, immediate) => k.glide(knobs[name].gain ?? knobs[name].offset, v, immediate),
-      level: (name) => m.p(`amt${name.at(-1)}`) * m.level(`in${name.at(-1)}`) + m.p(`offset${name.at(-1)}`),
+      level: (name, t) => m.p(`amt${name.at(-1)}`, t) * m.level(`in${name.at(-1)}`, t) + m.p(`offset${name.at(-1)}`, t),
     };
   },
 
@@ -328,7 +395,7 @@ export const SOUNDS = {
     pivot.connect(toCurve);
     toCurve.connect(curve).connect(io.out);
     // What it gives for a voltage at its input.
-    const volts = (v) => m.p('amount') * trackShape(m.p('shape'), v - noteToVolts(Math.round(m.p('pivot'))));
+    const volts = (v, t) => m.p('amount', t) * trackShape(m.p('shape'), v - noteToVolts(Math.round(m.p('pivot', t))));
     return {
       io, volts,
       set(name, v, immediate) {
@@ -336,7 +403,7 @@ export const SOUNDS = {
         else if (name === 'pivot') k.glide(pivot.offset, -noteToVolts(Math.round(v)), immediate);
         else curve.curve = new Float32Array(4097).map((_, i) => trackShape(v, (i / 2048 - 1) * TRACK_VOLTS));
       },
-      level: () => volts(m.control('in')),
+      level: (_, t) => volts(m.control('in', t), t),
     };
   },
 
@@ -372,94 +439,173 @@ export const SOUNDS = {
     };
   },
 
-  // A looping recording of its own shape. The small low-pass rounds off sudden jumps by about
-  // a millisecond, so square waves do not click.
+  // A wheel says where it is in its cycle, and a drawing of the shape turns that into a voltage. So the wave can slide,
+  // change its speed or start again at any moment. A pulse has no drawing: a ramp is compared with the width.
   lfo(k, m) {
-    const out = k.smooth(400);
-    let run = { t0: 0, from: 0, rate: 1 };
-    // Position in cycles since the table began. For the random shape one cycle is one step.
-    const phase = (t = k.ctx.currentTime) => run.from + (t - run.t0) * run.rate;
-    // (Re)start at a position in its cycle.
-    function start(from) {
-      const table = lfoTable(m.p('shape'), { width: m.p('width'), slew: m.p('slew') * m.p('rate') });
-      const { data, perCycle } = table;
-      const { sampleRate, currentTime: t } = k.ctx;
-      const buffer = k.ctx.createBuffer(1, data.length, sampleRate);
-      buffer.copyToChannel(data, 0);
-      const source = k.ctx.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
-      source.playbackRate.value = (m.p('rate') * perCycle) / sampleRate;
-      source.connect(out);
-      source.start(t, ((from * perCycle) % data.length) / sampleRate);
-      run.source?.stop(t);
-      run = { source, table, t0: t, from, rate: m.p('rate') };
+    const wheel = k.wheel(k.PLACE);
+    const parts = k.ctx.createChannelSplitter(4);
+    const shift = k.constant(0);
+    const setShift = k.stepper(shift.offset);
+    const [plain, pulse] = [k.gain(), k.gain(-1000)]; // the comparing makes an edge a thousandth of a cycle wide
+    const width = k.constant(0);
+    const setWidth = k.stepper(width.offset);
+    const straight = k.ctx.createWaveShaper();
+    straight.curve = new Float32Array([-1, 1]); // cuts off whatever is above or below
+    const out = k.smooth(400); // rounds off jumps, so that they do not click
+    const drawings = [0, 1].map((i) => {
+      const place = k.gain(1 / REACH);
+      const drawing = k.ctx.createWaveShaper();
+      const share = k.gain(0);
+      parts.connect(place, i);
+      shift.connect(place);
+      parts.connect(share.gain, i + 2);
+      place.connect(drawing).connect(share);
+      share.connect(plain);
+      share.connect(pulse);
+      return drawing;
+    });
+    wheel.out.connect(parts);
+    width.connect(straight);
+    pulse.connect(straight);
+
+    const cycle = (cycles) => cycles - Math.floor(cycles);
+    const turned = (t) => m.p('phase', t) / 360;
+    // The shape as a table: for the random one always, for the others only when they are smoothed. The sound is
+    // planned ahead of the picture, so keep a few.
+    const tables = new Map();
+    function tableAt(t) {
+      const shape = m.p('shape');
+      const [width, slew] = [shape === 'square' ? +m.p('width', t).toFixed(2) : 0.5, +(m.p('slew', t) * wheel.rate(t ?? Infinity)).toPrecision(2)];
+      const key = [shape, width, slew].join();
+      if (!tables.has(key)) tables.set(key, lfoTable(shape, { width, slew }));
+      if (tables.size > 8) tables.delete(tables.keys().next().value);
+      return tables.get(key);
     }
-    const value = (t) => lfoAt(run.table, phase(t));
+    const value = (t = k.ctx.currentTime) => {
+      const [shape, at] = [m.p('shape'), wheel.phase(t) + turned(t)];
+      return shape === 'random' || m.p('slew', t) ? lfoAt(tableAt(t), at) : lfoShape(shape, cycle(at), m.p('width', t));
+    };
+    let drawn = null;
+    function draw() {
+      const shape = m.p('shape');
+      const random = shape === 'random' && tableAt();
+      if (drawn === (random || shape)) return;
+      drawn = random || shape;
+      const laps = random ? random.data.length / random.perCycle : 1;
+      const points = random ? random.data.length : FINE;
+      const curve = new Float32Array(points * REACH * 2 + 1).map((_, i) => {
+        const at = (i / points - REACH) * laps;
+        return random ? lfoAt(random, at) : lfoShape(shape === 'square' ? 'sawup' : shape, cycle(at));
+      });
+      for (const d of drawings) d.curve = curve;
+      wheel.setLaps(laps);
+      shiftBy = 1 / laps;
+      for (const node of [plain, straight]) node.disconnect();
+      (shape === 'square' ? straight : plain).connect(out);
+    }
+    let shiftBy = 1; // a whole turn, in laps
+
+    // Keeping time with a clock: beat: when its last pulse came. pace: cycles per second, once two pulses have told.
+    // aim: where in its cycles the wave should be when the next one comes.
+    let beat = -Infinity, pace = null, aim = null, counted = 1;
+    const loose = () => { [beat, pace, aim] = [-Infinity, null, null]; };
+    const start = () => (m.p('shape') === 'random' ? Math.floor(Math.random() * 200) : 0); // the random one has no fixed cycle to go back to
+
+    let cut = 0;
     return {
-      io: { out }, phase,
-      get table() { return run.table; },
-      set: (name) => ['rate', 'shape', 'width', 'slew'].includes(name) && start(phase()),
-      level: () => value(), // -1..1
+      io: { clock: k.gain(), reset: k.gain(), out }, // these two are sockets only, like the gate of an envelope
+      phase: (t = k.ctx.currentTime) => wheel.phase(t), turned,
+      get table() { return tableAt(); },
+      hz: () => wheel.rate(k.ctx.currentTime),
+      synced: () => pace !== null,
+      set: (name) => name === 'shape' && draw(),
+      follow(t) {
+        if (beat > 0 && !m.plugged('clock')) loose();
+        wheel.turn(t, pace ?? m.p('rate', t));
+        const rate = wheel.rate(Infinity);
+        const random = m.p('shape') === 'random';
+        if (random) draw();
+        setShift(turned(t) * shiftBy, t);
+        setWidth(1000 * (2 * m.p('width', t) - 1), t);
+        // Fast waves need more room, and Slew leaves less. The random shape has its slew drawn in.
+        const slew = random ? 0 : m.p('slew', t);
+        const hz = Math.min(slew ? slewHz(slew) : Infinity, Math.max(400, rate * 20), k.ctx.sampleRate * 0.45);
+        if (Math.abs(hz / cut - 1) > 0.01) out.frequency.setTargetAtTime((cut = hz), t, 0.005);
+      },
+      clocked(high, t, input) {
+        if (!high) return;
+        if (input === 'reset') {
+          wheel.jump(t, start());
+          aim = null;
+          return;
+        }
+        const ratio = clockRatio(m.p('ratio', t));
+        const gap = t - beat;
+        beat = t;
+        if (gap > 10) { // the first one, or the first in a long time
+          aim = start();
+          wheel.jump(t, aim);
+          pace = null;
+        } else {
+          const whole = Math.min(1, ratio); // pulses fall on whole cycles, or on equal parts of one
+          const here = wheel.phase(t);
+          if (aim === null || ratio !== counted) aim = Math.round(here / whole) * whole;
+          // A little off is made up for before the next pulse. More than that takes a jump.
+          if (pace === null || Math.abs(here - aim) > whole / 4) wheel.jump(t, aim);
+          pace = Math.min(1100, (aim + ratio - wheel.phase(t)) / gap);
+        }
+        counted = ratio;
+        aim += ratio;
+      },
+      level: (_, t) => value(t), // -1..1
       pulses: ['out'],
       high: (_, t) => value(t) > 0,
-      retrigger() {
-        if (m.p('retrig') !== 'on') return;
-        // A random LFO has no fixed cycle to return to, so each key simply starts a fresh step.
-        const step = m.p('shape') === 'random' ? Math.floor(Math.random() * 200) : 0;
-        start(step + m.p('phase') / 360);
-      },
+      rewind: loose,
+      retrigger: () => m.p('retrig') === 'on' && wheel.jump(k.ctx.currentTime, start()),
     };
   },
 
-  // One buffer, one beat long, with a channel for each output.
+  // A wheel for each output. They all start together and never drift apart, because their speeds are exact multiples.
   clock(k, m) {
-    const outs = ['x1', 'x2', 'x4'];
-    const io = Object.fromEntries(outs.map((n) => [n, k.gain()]));
-    const split = k.ctx.createChannelSplitter(3);
-    const beat = k.ctx.createBuffer(3, BEAT, k.ctx.sampleRate);
-    outs.forEach((n, i) => {
-      split.connect(io[n], i);
-      beat.copyToChannel(new Float32Array(BEAT).map((_, s) => +clockHigh(s / BEAT, 2 ** i)), i);
-    });
-    let run = { t0: 0, from: 0, rate: 2 };
-    const phase = (t = k.ctx.currentTime) => run.from + (t - run.t0) * run.rate; // in beats
-    function start(from) {
-      const rate = m.p('tempo') / 60;
-      const { sampleRate, currentTime: t } = k.ctx;
-      const source = k.ctx.createBufferSource();
-      source.buffer = beat;
-      source.loop = true;
-      source.playbackRate.value = (rate * BEAT) / sampleRate;
-      source.connect(split);
-      source.start(t, ((from % 1) * BEAT) / sampleRate);
-      run.source?.stop(t);
-      run = { source, t0: t, from, rate };
-    }
-    const high = (name, t) => clockHigh(phase(t), 2 ** outs.indexOf(name));
+    const ratios = { x1: () => 1, x2: () => 2, x4: () => 4, a: (t) => clockRatio(m.p('ra', t)), b: (t) => clockRatio(m.p('rb', t)) };
+    const wheels = Object.fromEntries(Object.keys(ratios).map((n) => [n, k.wheel(k.PULSE)]));
+    const was = {};
+    const high = (name, t) => clockHigh(wheels[name].phase(t));
     return {
-      io, phase, high, pulses: outs,
-      set: () => start(phase()),
-      rewind: () => start(0),
-      level: (name) => (m.running() ? +high(name, k.ctx.currentTime) : 0),
+      io: Object.fromEntries(Object.entries(wheels).map(([n, { out }]) => [n, out])),
+      phase: (t = k.ctx.currentTime) => wheels.x1.phase(t), // in beats
+      ratios, high, pulses: Object.keys(ratios),
+      follow(t) {
+        const beats = m.p('tempo', t) / 60; // per second
+        for (const [n, wheel] of Object.entries(wheels)) {
+          const ratio = ratios[n](t);
+          wheel.turn(t, beats * ratio);
+          if (ratio !== was[n]) wheel.jump(t, wheels.x1.phase(t) * ratio);
+          was[n] = ratio;
+        }
+      },
+      rewind() { for (const wheel of Object.values(wheels)) wheel.jump(k.ctx.currentTime, 0); },
+      level: (name, t = k.ctx.currentTime) => (m.running() ? +high(name, t) : 0),
     };
   },
 
   seq(k, m) {
     const io = { clock: k.gain(), pitch: k.constant(0), gate: k.constant(0) }; // the clock is a socket only, like the gate of an envelope
+    const setPitch = k.stepper(io.pitch.offset);
     let step = -1;
     let past = [];
-    const volts = (n) => Math.round(m.p(`s${n + 1}`)) / 12;
-    // The step being heard now, or -1 before the first.
-    const at = () => past.findLast((s) => s.t <= k.ctx.currentTime)?.step ?? -1;
+    const volts = (n, t) => Math.round(m.p(`s${n + 1}`, t)) / 12;
+    // The step being heard at that time, or -1 before the first.
+    const at = (t = k.ctx.currentTime) => past.findLast((s) => s.t <= t)?.step ?? -1;
     return {
       io, step: at,
+      follow: (t) => step >= 0 && setPitch(volts(step, t), t),
       // Its clock went up or down at time t. Returns the step it moved to.
       clocked(high, t) {
         if (high) {
           step = (step + 1) % 8;
           past = [...past.slice(-8), { t, step }];
-          io.pitch.offset.setValueAtTime(volts(step), t);
+          setPitch(volts(step, t), t);
         }
         io.gate.offset.setTargetAtTime(+high, t, 0.001);
         return step;
@@ -473,7 +619,7 @@ export const SOUNDS = {
         step = -1;
         past = [];
       },
-      level: (name) => (at() < 0 ? 0 : name === 'pitch' ? volts(at()) : +(m.level('clock') > 0)),
+      level: (name, t) => (at(t) < 0 ? 0 : name === 'pitch' ? volts(at(t), t) : +(m.level('clock', t) > 0)),
     };
   },
 

@@ -417,7 +417,7 @@ export const UNITS = {
     flow: { box: 'Bend the wave', through: true },
     controls: {
       type: {
-        label: 'Type', value: 'saturator', options: [
+        label: 'Type', value: 'saturator', icons: true, options: [
           ['saturator', 'Saturator', 'Rounds the peaks gently and evenly, like tape or a transformer. Adds odd harmonics.'],
           ['tube', 'Tube', 'Bends one side more than the other, like a valve amp. Adds even harmonics too, which sound warm.'],
           ['overdrive', 'Overdrive', 'Clean when you play softly, gritty when you dig in. The sound of a pushed guitar amp.'],
@@ -497,8 +497,8 @@ export const UNITS = {
     tip: 'Stores the sound with too few numbers. No copy and no delay.',
     flow: { box: 'Round off', through: true },
     controls: {
-      bits: { label: 'Bits', min: 1, max: 16, value: 16, fmt: (v) => `${Math.round(v)} bit`, tip: 'How finely each measurement is stored. Each bit you remove halves the number of possible levels.' },
-      divide: { label: 'Sample rate', min: 48, max: 1, log: true, value: 1, tip: 'How often the wave is measured. Fewer measurements each second make wider steps.' },
+      bits: { label: 'Bits', min: 1, max: 16, volt: 8, whole: true, value: 16, fmt: (v) => `${Math.round(v)} bit`, tip: 'How finely each measurement is stored. Each bit you remove halves the number of possible levels.' },
+      divide: { label: 'Sample rate', min: 48, max: 1, log: true, whole: true, value: 1, tip: 'How often the wave is measured. Fewer measurements each second make wider steps.' },
       mix: mix(1),
     },
     build(kit) {
@@ -619,8 +619,8 @@ export const UNITS = {
     tip: 'Thousands of echoes, blurred into one tail.',
     flow: { box: 'Reverb' },
     controls: {
-      type: { label: 'Type', value: 'hall', options: [['hall', 'Hall', 'A large space. Swells in, then fades darkly.'], ['plate', 'Plate', 'Instant, bright and smooth.'], ['spring', 'Spring', 'Boingy and splashy.']] },
-      decay: { label: 'Decay', min: 0.4, max: 6, log: true, value: 2.4, fmt: (v) => `${v.toFixed(1)} s`, tip: 'How long the tail takes to fade away.' },
+      type: { label: 'Type', value: 'hall', icons: true, options: [['hall', 'Hall', 'A large space. Swells in, then fades darkly.'], ['plate', 'Plate', 'Instant, bright and smooth.'], ['spring', 'Spring', 'Boingy and splashy.']] },
+      decay: { label: 'Decay', min: 0.4, max: 6, log: true, still: true, value: 2.4, fmt: (v) => `${v.toFixed(1)} s`, tip: 'How long the tail takes to fade away.' },
       mix: mix(0.35),
     },
     build(kit) {

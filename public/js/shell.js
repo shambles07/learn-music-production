@@ -1,6 +1,7 @@
 // The frame every page shares: header, lesson panel, screens, keyboard, settings and opening screen.
 
-import { h, icon } from './ui.js';
+import { h } from './ui.js';
+import { icon, PIN } from './icons.js';
 import { initView } from './view.js';
 import { showCables } from './cables.js';
 import { initShortcuts } from './shortcuts.js';
@@ -82,7 +83,7 @@ export function buildShell({ page, workspaces }) {
           <div class="playing"><div id="wheels" hidden></div><div id="keys" role="group" aria-label="Piano. Play it with the letters A to L and W to P"></div></div>
         </section>
       </div>
-      <aside id="shortcuts" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><p id="shortcuts-note" aria-live="polite"></p></aside>
+      <aside id="shortcuts" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><button type="button" id="pin" aria-label="Keep this list open">${PIN}</button><p id="shortcuts-note">Shortcuts are switched off in Settings.</p></aside>
     </main>
     <div id="coach" aria-hidden="true"></div>
     <div id="settings" popover aria-label="Settings"></div>

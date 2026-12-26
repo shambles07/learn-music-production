@@ -1,14 +1,17 @@
 // The patch bay: modules, jacks, and the cables between them.
 
-import { MODULES, SIGNALS, jackSpec, plain, typeOf } from './modules.js';
+import { MODULES, SIGNALS, controlSpec, jackSpec, plain, typeOf } from './modules.js';
+import { toNorm } from './dsp.js';
 import { FACES } from './module-faces.js';
 import { cablePath, extraDrop } from './cables.js';
 import { view, saveView, SIDES, ZOOM } from './view.js';
 import { addEscape, addShortcut } from './shortcuts.js';
-import { h, icon, knob, choice, toggle, toast, reducedMotion, rectOf, narrow, ui, CLOSE } from './ui.js';
+import { h, knob, showPush, choice, toggle, toast, reducedMotion, rectOf, narrow, ui } from './ui.js';
+import { icon, MODULE_ICONS, CLOSE, PENCIL, TURN, LESS, MORE, GRID as TIDY, SHRINK } from './icons.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const SNAP = 46; // how close (px) a loose plug must be to jump into a jack
+const NEAR = 16; // the same for the small input of a knob. There are many, and a plug must also have room to be dropped nowhere
 const GRID = 11; // dropped modules line up to this
 const HOME = 'bottom'; // the edge a module's jacks are on until someone turns it
 const GAP = 6;
@@ -17,13 +20,6 @@ const LONGEST = 40; // letters in the name of a module
 // Left to right in the rack: what plays, then what makes the sound, then what shapes it.
 const ORDER = ['keys', 'clock', 'seq', 'mult', 'track', 'lfo', 'atv', 'vco', 'vco2', 'sum', 'ring', 'vcf', 'fenv', 'vca', 'env', 'vca2', 'drive', 'crush', 'chorus', 'flanger', 'phaser', 'echo', 'verb', 'stereo', 'out', 'label', 'note'];
 const inOrder = (ids) => [...ids].sort((a, b) => ORDER.indexOf(typeOf(a)) - ORDER.indexOf(typeOf(b)) || a.localeCompare(b));
-
-const PENCIL = 'M4 16L4.8 12.6L13.4 4L16 6.6L7.4 15.2Z';
-const TURN = 'M16 10.5A6 6 0 1 1 14 5.6M14.6 2.4V6.2H10.8';
-const LESS = 'M5 10H15';
-const MORE = 'M5 10H15M10 5V15';
-
-const jackAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest('.jack')?.dataset.key;
 
 export class Rack {
   // onEvent(tag): tells the lesson what the learner did
@@ -50,8 +46,8 @@ export class Rack {
     this.space = h('div', { class: 'bench-space' }, this.bench); // takes up the room the scaled bench needs
     this.view = h('div', { class: 'bench-view' }, this.space);
     this.legend = h('ul', { class: 'legend', 'aria-label': 'What the colours and labels mean' });
-    this.shrink = h('button', { type: 'button', 'data-key': 'rack.mini', 'aria-pressed': false, 'data-tip-title': 'Minimize', 'data-tip': 'Shrink every module to its name and its jacks, to see how the patch is wired.', onclick: () => this.#miniAll() }, 'Minimize');
-    this.tidy = h('button', { type: 'button', 'data-key': 'rack.tidy', 'data-tip-title': 'Tidy up', 'data-tip': 'Put these modules back where they started.', onclick: () => this.#tidy() }, 'Tidy up');
+    this.shrink = h('button', { type: 'button', 'data-key': 'rack.mini', 'aria-pressed': false, 'data-tip-title': 'Minimize', 'data-tip': 'Shrink every module to its name and its jacks, to see how the patch is wired.', html: icon(SHRINK), onclick: () => this.#miniAll() }, h('span'));
+    this.tidy = h('button', { type: 'button', 'data-key': 'rack.tidy', 'data-tip-title': 'Tidy up', 'data-tip': 'Put these modules back where they started.', html: icon(TIDY), onclick: () => this.#tidy() }, 'Tidy up');
     this.root = root;
     this.scale = 1;
     root.append(h('div', { class: 'rack-bar' }, this.legend, this.#zoomTools(), this.shrink, this.tidy), this.view);
@@ -67,6 +63,7 @@ export class Rack {
     new ResizeObserver(() => requestAnimationFrame(() => this.#fit())).observe(this.view);
     addEventListener('cables', () => this.#fit());
     this.bench.addEventListener('animationend', () => this.#measure()); // a module that has just popped up is at its full size now
+    this.view.addEventListener('dblclick', (e) => e.target.matches('.bench-view, .bench-space, .bench, .row') && this.onEmpty?.());
     addEscape(() => this.disarm());
   }
 
@@ -81,21 +78,23 @@ export class Rack {
     for (const [name, spec] of Object.entries(m.controls)) {
       const key = `${id}.${name}`;
       const kind = spec.toggle ? toggle : spec.options ? choice : knob;
-      controls[name] = this.controls[key] = kind(key, spec, engine);
-      if (spec.toggle) body.append(controls[name].el);
-      else group(spec.options ? 'choices' : 'knobs').append(controls[name].el);
+      const { el } = (controls[name] = this.controls[key] = kind(key, spec, engine));
+      const own = this.roomy && jackSpec(key);
+      if (spec.toggle) body.append(el);
+      else group(spec.options ? 'choices' : 'knobs').append(own ? h('div', { class: 'slot' }, el, this.#jack(key, own)) : el);
     }
     if (m.text) body.append(this.#paper(id, m));
-    const draw = FACES[typeOf(id)]?.({ id, body, engine, controls, unit: engine.units[id], p: (name) => engine.params[`${id}.${name}`] });
+    const draw = FACES[typeOf(id)]?.({ id, body, engine, controls, unit: engine.units[id], p: (name) => engine.value(`${id}.${name}`), roomy: this.roomy });
 
     const jacks = h('div', { class: 'jacks' }, Object.entries(m.jacks).map(([name, j]) => this.#jack(`${id}.${name}`, j)));
     const tool = (cls, label, d, onclick) => h('button', { type: 'button', class: cls, 'data-label': label, title: label, html: icon(d), onclick });
     const title = h('h3');
     const tools = h('div', { class: 'module-tools' }, tool('rename', 'Rename', PENCIL, () => this.#rename(id)), m.text ? null : tool('turn', 'Turn', TURN, () => this.#turn(id)),
       tool('size', 'Shrink or grow', LESS, () => this.#mini(id)), id === 'out' ? null : tool('remove', 'Remove', CLOSE, () => this.onRemove(id)));
-    const header = h('header', { tabindex: 0, 'data-key': `${id}.title`, 'data-tip': `${m.tip} Drag this bar to move the module. Double-click the name to change it.` }, title, h('span', { class: 'tag' }, m.tag), tools);
+    const header = h('header', { tabindex: 0, 'data-key': `${id}.title`, 'data-tip': `${m.tip} Drag this bar to move the module. Double-click it to change the name.` },
+      h('span', { class: 'glyph', html: icon(MODULE_ICONS[typeOf(id)]) }), title, m.lamp ? h('i', { class: 'led', 'aria-hidden': 'true' }) : null, h('span', { class: 'tag' }, m.tag), tools);
     const el = h('section', { class: `module m-${typeOf(id)}`, style: `--c: var(--m-${m.kind})` }, header, body, jacks);
-    title.addEventListener('dblclick', () => this.#rename(id));
+    header.addEventListener('dblclick', (e) => e.target.closest('button, input') || this.#rename(id));
     header.addEventListener('pointerdown', (e) => this.#carry(id, e));
     header.addEventListener('keydown', (e) => {
       if (e.target !== header) return;
@@ -117,7 +116,7 @@ export class Rack {
       const [x, y] = this.#places.at[id];
       this.#drop(id, x + by[0] * GRID, y + by[1] * GRID);
     });
-    this.modules[id] = { el, header, title, controls, draw };
+    this.modules[id] = { el, header, title, controls, draw, led: header.querySelector('.led') };
     for (const name of Object.keys(m.controls)) this.#showParam(`${id}.${name}`);
     return el;
   }
@@ -232,7 +231,7 @@ export class Rack {
   #showMini() {
     const on = this.#allMini;
     this.shrink.setAttribute('aria-pressed', on);
-    this.shrink.textContent = on ? 'Show knobs' : 'Minimize';
+    this.shrink.querySelector('span').textContent = on ? 'Show knobs' : 'Minimize';
   }
   #tidy() {
     delete this.memory.places[this.layout];
@@ -252,7 +251,7 @@ export class Rack {
       const r = rectOf(this.modules[id].el);
       at[id] = [((r.left - box.left) / ui.size + this.view.scrollLeft) / this.scale, ((r.top - box.top) / ui.size + this.view.scrollTop) / this.scale];
     }
-    this.memory.places[this.layout] = { scale: this.fitted, at };
+    this.memory.places[this.layout] = { scale: this.fitted, at, v: 2 };
     this.#arrange();
   }
   // Find room for modules that were added after others had been dragged. One that was here earlier goes back
@@ -261,6 +260,7 @@ export class Rack {
     const places = this.#places;
     if (!places) return;
     const box = (id, [x, y] = places.at[id]) => ({ x, y, r: x + this.modules[id].el.offsetWidth, b: y + this.modules[id].el.offsetHeight });
+    if (!places.v) this.#makeRoom(places, box);
     const added = this.ids.filter((id) => !places.at[id] || (before && !before.includes(id)));
     const there = this.ids.filter((id) => !added.includes(id)).map((id) => box(id));
     const free = (p) => there.every((q) => p.r <= q.x || q.r <= p.x || p.b <= q.y || q.b <= p.y);
@@ -277,6 +277,21 @@ export class Rack {
       there.push(box(id));
     }
     if (added.length) this.remember('places');
+  }
+  // These places were saved when modules were smaller. Keep the arrangement, and move things along where they would
+  // now overlap.
+  #makeRoom(places, box) {
+    const { at } = places;
+    for (const id of Object.keys(at)) at[id] = [at[id][0], (at[id][1] * 400) / 384];
+    const ids = this.ids.filter((id) => at[id] && !MODULES[typeOf(id)].text).sort((a, b) => at[a][0] - at[b][0]);
+    ids.forEach((id, i) => {
+      for (const left of ids.slice(0, i).map((other) => box(other))) {
+        const own = box(id);
+        if (own.x < left.r && own.y + 40 < left.b && left.y + 40 < own.b) at[id] = [left.r + GAP, own.y];
+      }
+    });
+    places.v = 2;
+    this.remember('places');
   }
   #arrange() {
     const places = this.#places;
@@ -334,7 +349,7 @@ export class Rack {
 
   #jack(key, j) {
     const el = h('button', {
-      type: 'button', class: `jack ${j.dir}`, 'data-key': key,
+      type: 'button', class: `jack ${j.dir}${j.knob ? ' socket' : ''}`, 'data-key': key,
       'data-tip-title': `${j.label} (${j.dir === 'in' ? 'input' : 'output'})`, 'data-tip': j.tip,
     }, h('span', {}, j.label), h('i'));
     el.addEventListener('pointerdown', (e) => this.#grab(key, e));
@@ -364,7 +379,7 @@ export class Rack {
     const parts = this.modules[id]?.controls;
     if (!parts) return;
     const { controls } = MODULES[typeOf(id)];
-    parts.phase?.el.classList.toggle('idle', this.engine.params[`${id}.retrig`] === 'off');
+    parts.phase?.el.classList.toggle('idle', !this.roomy && this.engine.params[`${id}.retrig`] === 'off');
     if (name === 'shape')
       for (const [n, spec] of Object.entries(controls))
         if (spec.shapes) parts[n].el.hidden = !spec.shapes.includes(this.engine.params[key]);
@@ -379,7 +394,8 @@ export class Rack {
     this.layout = layout ?? this.ids.join();
     this.bench.classList.toggle('open-bench', !!this.onRemove);
     const kinds = new Set(ids.map(typeOf));
-    const missing = (spec) => !!spec.needs && !kinds.has('everything') && !spec.needs.some((k) => kinds.has(k));
+    this.roomy = kinds.has('everything'); // the Lab
+    const missing = (spec) => !!spec.needs && !this.roomy && !spec.needs.some((k) => kinds.has(k));
     for (const [id, { el }] of Object.entries(this.modules)) el.hidden = !this.ids.includes(id);
     let last = null;
     for (const id of this.ids) {
@@ -541,6 +557,10 @@ export class Rack {
     for (const [key, el] of Object.entries(this.jacks)) {
       const r = rectOf(el.querySelector('i'));
       if (r.width) this.points[key] = this.#local(r.left + r.width / 2, r.top + r.height / 2, b);
+      else if (jackSpec(key).knob && this.engine.cables.has(key)) { // its module is minimized: the cable goes into the title bar
+        const bar = rectOf(el.closest('.module').querySelector('header'));
+        if (bar.width) this.points[key] = this.#local(bar.left + 6, bar.bottom, b);
+      }
     }
   }
 
@@ -575,8 +595,11 @@ export class Rack {
       el.dataset.signal = signal || '';
     }
     for (const [id, { controls }] of Object.entries(this.modules))
-      for (const [n, { scales }] of Object.entries(MODULES[typeOf(id)].controls))
-        if (scales) controls[n].el.classList.toggle('idle', !this.engine.cables.has(`${id}.${scales}`));
+      for (const [n, { scales, instead }] of Object.entries(MODULES[typeOf(id)].controls)) {
+        const plugged = (name) => this.engine.cables.has(`${id}.${name}`);
+        if (scales || instead) controls[n].el.classList.toggle('idle', scales ? !plugged(scales) : plugged(instead));
+        if (this.jacks[`${id}.${n}`] && !plugged(n)) showPush(controls[n].el.querySelector('.dial'));
+      }
     // What a multiple passes on depends on what is plugged into it, so look at every cable again.
     for (const [to, c] of this.cables) {
       c.signal = this.engine.cableSignal(c.from, to);
@@ -604,6 +627,10 @@ export class Rack {
       return false;
     }
     this.engine.connect(from, to);
+    // Some inputs do nothing until their amount is up. The lessons say so themselves.
+    const [id, name] = to.split('.');
+    const amount = this.roomy && Object.entries(MODULES[typeOf(id)].controls).find(([n, c]) => c.scales === name && !this.engine.params[`${id}.${n}`]);
+    if (amount) toast(`Plugged in. Now turn ${amount[1].label} to let it through.`);
     return true;
   }
 
@@ -648,6 +675,13 @@ export class Rack {
     const pulledFrom = this.engine.cables.get(key); // an occupied input: pull its plug out
     const fixed = pulledFrom ?? key;
     const start = { x: e.clientX, y: e.clientY };
+    const jackAt = (at) => { // anywhere on a knob counts as its input
+      const key = document.elementFromPoint(at.clientX, at.clientY)?.closest('.jack, .knob')?.dataset.key;
+      if (!key || this.jacks[key]) return key;
+      const [id, name] = key.split('.');
+      const own = this.roomy && Object.entries(MODULES[typeOf(id)].jacks).find(([, j]) => j.moves === name);
+      return own ? `${id}.${own[0]}` : undefined;
+    };
     const drag = (this.drag = { fixed, at: this.points[key], target: null, moved: false, hides: pulledFrom ? key : null });
     const abort = new AbortController();
     const on = (type, fn) => window.addEventListener(type, (m) => m.pointerId === e.pointerId && fn(m), { signal: abort.signal });
@@ -668,7 +702,7 @@ export class Rack {
       let best = on ? 0 : SNAP;
       for (const [k, q] of Object.entries(this.points)) {
         const dist = Math.hypot(q.x - p.x, q.y - p.y);
-        if (dist < best && this.jacks[k].classList.contains('fits')) [best, drag.target] = [dist, k];
+        if (dist < Math.min(best, jackSpec(k).knob ? NEAR : SNAP) && this.jacks[k].classList.contains('fits')) [best, drag.target] = [dist, k];
       }
       drag.at = drag.target ? this.points[drag.target] : p;
     });
@@ -702,6 +736,12 @@ export class Rack {
       for (const p of c.paths) p.setAttribute('d', d);
       const live = plain(c.from) === 'keys.pitch' ? +engine.gateOpen : Math.min(1, Math.abs(engine.outputLevel(c.from)));
       c.paths[2].style.setProperty('--live', live.toFixed(2));
+      if (jackSpec(to).knob) {
+        const [set, now] = [engine.params[to], engine.value(to)].map((v) => toNorm(controlSpec(to), v));
+        const dial = this.controls[to].el.querySelector('.dial');
+        dial.style.setProperty('--push', `var(--${c.signal || 'idle'})`);
+        showPush(dial, set, now, now);
+      }
     }
     const { drag, ghost } = this;
     const from = drag?.moved && points[drag.fixed];
@@ -712,6 +752,10 @@ export class Rack {
     }
     const g = ghost && !drag?.moved && points[ghost.from] && points[ghost.to];
     this.ghostPath.setAttribute('d', g ? cablePath(points[ghost.from], g) : '');
-    for (const id of this.ids) this.modules[id].draw?.(level);
+    for (const id of this.ids) {
+      const { draw, led } = this.modules[id];
+      draw?.(level);
+      if (led) led.style.setProperty('--lit', `${Math.round(100 * Math.max(0, Math.min(1, engine.outputLevel(`${id}.${MODULES[typeOf(id)].lamp}`))))}%`);
+    }
   }
 }

@@ -80,7 +80,7 @@ const RANDOM_STEPS = 256;
 const RANDOM_STEP = 128;
 
 // A repeatable list of random levels, -1..1.
-const randomLevels = (() => {
+export const randomLevels = (() => {
   let seed = 7;
   return Array.from({ length: RANDOM_STEPS }, () => {
     seed = (seed * 48271) % 2147483647;
@@ -100,11 +100,24 @@ export function lfoShape(shape, p, width = 0.5) {
   throw new Error(`Unknown LFO shape: ${shape}`);
 }
 
-// The LFO as a loop of samples, used both to make the sound and to draw the screen.
-// slew: how many steps the random LFO needs to cross its whole range. 0 = instant jumps.
+// The LFO as a loop of samples, for the screens and for whatever needs to know its value.
+// slew: how many cycles it needs to cross its whole range. 0 = instant jumps. The random LFO moves at a steady
+// speed. The other shapes go through the same smoothing filter as their sound: see slewHz.
 export function lfoTable(shape, { width = 0.5, slew = 0 } = {}) {
-  if (shape !== 'random')
-    return { perCycle: LFO_CYCLE, data: new Float32Array(LFO_CYCLE).map((_, i) => lfoShape(shape, i / LFO_CYCLE, width)) };
+  if (shape !== 'random') {
+    const data = new Float32Array(LFO_CYCLE).map((_, i) => lfoShape(shape, i / LFO_CYCLE, width));
+    if (slew > 0) {
+      const share = 1 - Math.exp((-2 * Math.PI * slewHz(slew)) / LFO_CYCLE);
+      let [a, b] = Array(2).fill(data.reduce((s, v) => s + v, 0) / LFO_CYCLE);
+      const wave = data.slice();
+      for (let i = 0; i < LFO_CYCLE * 4; i++) { // the first laps settle, so the loop joins up
+        a += share * (wave[i % LFO_CYCLE] - a);
+        b += share * (a - b);
+        data[i % LFO_CYCLE] = b;
+      }
+    }
+    return { perCycle: LFO_CYCLE, data };
+  }
   const data = new Float32Array(RANDOM_STEPS * RANDOM_STEP);
   const most = slew > 0 ? 2 / (slew * RANDOM_STEP) : 2; // the furthest it may move per sample
   let y = 0;
@@ -121,10 +134,48 @@ export function lfoAt({ data, perCycle }, cycles) {
   return data[i < 0 ? i + data.length : i];
 }
 
+// A filter with this cutoff takes about `seconds` to follow a jump (90% of the way).
+export const slewHz = (seconds) => Math.min(20000, 0.62 / Math.max(seconds, 1e-6));
+
+/* ---------- things that go round ---------- */
+
+// Where something that repeats is in its cycle, when its speed changes along the way. Times are in seconds, and
+// changes can be planned ahead.
+//   phase(t), rate(t)   cycles since the start, and cycles per second
+//   turn(t, rate)       a new speed from time t on, or from the last change already planned. Returns which
+//   jump(t, phase)      be here at time t. The changes of speed that are planned for later still count
+export function createRun(rate = 0) {
+  let parts = [{ t: 0, phase: 0, rate, jump: true }];
+  const at = (t) => parts.findLast((p) => p.t <= t) ?? parts[0];
+  const after = (p, t) => p.phase + (t - p.t) * p.rate;
+  const phase = (t) => after(at(t), t);
+  return {
+    phase,
+    rate: (t) => at(t).rate,
+    turn(t, to) {
+      t = Math.max(t, parts.at(-1).t);
+      parts = [...parts.slice(-60), { t, phase: phase(t), rate: to, jump: false }];
+      return t;
+    },
+    jump(t, to) {
+      const later = parts.filter((p) => p.t > t);
+      let last = { t, phase: to, rate: at(t).rate, jump: true };
+      parts = [...parts.filter((p) => p.t <= t), last, ...later];
+      for (const p of later) {
+        if (p.jump) break;
+        p.phase = after(last, p.t);
+        last = p;
+      }
+    },
+  };
+}
+
 /* ---------- clock ---------- */
 
 // A clock is a square wave that spends half its time high. perBeat: pulses in each beat.
 export const clockHigh = (beats, perBeat = 1) => (((beats * perBeat) % 1) + 1) % 1 < 0.5;
+// The knob for a clock's multiple: 0 is the beat itself, 2 is three times as fast, -2 a third of the speed.
+export const clockRatio = (v) => (Math.round(v) >= 0 ? Math.round(v) + 1 : 1 / (1 - Math.round(v)));
 
 /* ---------- filter ---------- */
 
@@ -188,4 +239,45 @@ export function fromNorm({ min, max, log, fine }, n) {
   n = Math.min(1, Math.max(0, n));
   if (fine) return max * (2 * n - 1) * Math.abs(2 * n - 1);
   return log ? min * (max / min) ** n : min + (max - min) * n;
+}
+
+// Where a voltage at its input moves a knob. Whatever is counted in octaves doubles with each volt. Everything
+// else moves by `volt`, which is 1 (or 100%) unless the knob says otherwise. wraps: past the end, begin again.
+export function pushed({ min, max, log, octaves, volt = 1, whole, wraps }, v, volts) {
+  const to = log || octaves ? v * 2 ** (min > max ? -volts : volts) : v + volts * volt;
+  if (wraps) return min + ((((to - min) % (max - min)) + (max - min)) % (max - min));
+  const kept = Math.min(Math.max(min, max), Math.max(Math.min(min, max), to));
+  return whole ? Math.round(kept) : kept;
+}
+
+/* ---------- typing a value ---------- */
+
+const tidy = (text) => text.toLowerCase().replace(/[−–]/g, '-').replace(',', '.').replace(/[\s+±]/g, '').replace('#', '♯').replace(/^[x*]/, '×').replace(/^\//, '÷');
+const parts = (text) => {
+  const m = /^([^\d.-]*)(-?\d*\.?\d+)(.*)$/.exec(tidy(text));
+  return m && { n: +m[2], unit: m[1] + m[3] };
+};
+// What a knob should be set to when someone types this, or null if it makes no sense. A knob only knows how to show
+// a value (fmt), so look at what it shows all along its range. now: its present value, which tells what a number
+// without a unit means: 300 is 300 ms on a knob that reads 250 ms.
+export function readValue(text, spec, now, fmt = spec.fmt) {
+  const [low, high] = [Math.min(spec.min, spec.max), Math.max(spec.min, spec.max)];
+  const seen = Array.from({ length: 2001 }, (_, i) => fromNorm(spec, i / 2000)).map((v) => ({ v, text: fmt(v), ...parts(fmt(v)) }));
+  const typed = parts(text);
+  const same = seen.find((s) => tidy(s.text) === tidy(text));
+  if (!typed) return same?.v ?? null;
+  // Units first: the one showing now, then the others this knob uses.
+  const all = [...new Set([parts(fmt(now))?.unit, ...seen.map((s) => s.unit)])].filter((u) => u !== undefined);
+  const units = typed.unit ? all.filter((u) => u.startsWith(typed.unit)) : all;
+  const values = units.map((unit) => {
+    const own = seen.filter((s) => s.unit === unit);
+    const most = Math.max(...own.map((s) => Math.abs(s.n)));
+    const large = own.filter((s) => s.n && Math.abs(s.n) >= most / 2);
+    const each = large.length && +(large.at(-1).v / large.at(-1).n).toPrecision(2); // one kHz is 1000
+    if (each && large.every((s) => Math.abs(s.v / s.n / each - 1) < 0.04)) return typed.n * each;
+    return own.reduce((best, s) => (Math.abs(s.n - typed.n) < Math.abs(best.n - typed.n) ? s : best)).v; // decibels, notes, ratios
+  });
+  if (!values.length) return same?.v ?? null;
+  const fits = values.find((v) => v >= low - 1e-9 && v <= high + 1e-9) ?? values[0];
+  return Math.min(high, Math.max(low, fits));
 }
